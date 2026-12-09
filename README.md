@@ -1,4 +1,4 @@
-# BreederLab (v0.1.0)
+# BreederLab (v0.2.1)
 
 A locally run dashboard and statistical engine for analysing plant breeding
 field trials.
@@ -23,7 +23,7 @@ To run the tests as well:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                 # 94 tests, about 1 minute
+pytest                                 # 120 tests, about 70 s
 pytest -m "not slow"                   # skip the Monte Carlo tests
 ```
 

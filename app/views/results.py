@@ -55,8 +55,7 @@ with tabs[1]:
     ui.table(show, height=460)
     st.caption("Least-squares (adjusted) means. With missing data or an augmented design they "
                "differ from raw means. NaN marks a mean that is not estimable from the data.")
-    st.download_button("Download means (CSV)", m.to_csv(index=False).encode(), f"{trait}_means.csv",
-                       "text/csv")
+    st.download_button("Download means (CSV)", svc.safe_csv(m).encode(), f"{trait}_means.csv", "text/csv")
     if "block_effects" in tr.extra:
         st.markdown("**Block effects** (estimated from checks; sum to zero)")
         ui.table(tr.extra["block_effects"])

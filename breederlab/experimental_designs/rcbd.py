@@ -145,11 +145,19 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
                           "Genotype effects are not all estimable after adjusting for blocks "
                           "(design disconnected by missing plots).", trait))
     ss_err = dec_gb.residual_ss(y)
-    ms_err = ss_err / err_df
     ss_tot = dec_gb.total_ss(y)
     flags += base.low_df_flag(err_df, trait)
+    # sums of squares at rounding-noise level are exactly zero (audit D1)
+    floor = base.rounding_floor(y)
+    degenerate = base.degenerate_variation_flags(ss_err, ss_tot, floor, trait)
+    flags += degenerate
 
-    ss_gb = dec_gb.ss(y)
+    def clean(v):
+        return np.where(np.asarray(v) <= floor, 0.0, v)
+
+    ss_err, ss_tot = float(clean(ss_err)), float(clean(ss_tot))
+    ms_err = ss_err / err_df
+    ss_gb = clean(dec_gb.ss(y))
     rows_adj = (
         base.f_row("Block" if balanced else "Block (ignoring genotypes)", dec_gb.dfs[0], ss_gb[0], ms_err, err_df),
         base.f_row("Genotype" if balanced else "Genotype (eliminating blocks)", dec_gb.dfs[1], ss_gb[1], ms_err, err_df),
@@ -159,7 +167,7 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
     tables = [AnovaTable("ANOVA" if balanced else "ANOVA (genotypes adjusted for blocks)",
                          rows_adj, "sequential: Block, Genotype" + (" (= orthogonal; all types agree)" if balanced else ""))]
     if not balanced:
-        ss_bg = dec_bg.ss(y)
+        ss_bg = clean(dec_bg.ss(y))
         tables.append(AnovaTable(
             "ANOVA (blocks adjusted for genotypes)",
             (
@@ -185,18 +193,15 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
                            f"entry mean (r = {r_entry:g}{'' if balanced else ', harmonic mean'})",
                            k, rows_adj[1].source, method),
     )
-    if s2g < 0:
-        flags.append(Flag("NEGATIVE_SIGMA2_G", Severity.WARNING,
-                          f"Estimated sigma2_g = {s2g:.6g} < 0 (MS_G < MS_E). Reported as "
-                          "estimated; ratios using it must treat it as 0 and are not interpretable.", trait))
+    flags += base.variance_component_flags(vcs, trait, degenerate)
 
     # ---- LS means (genotype fixed)
     X = np.hstack([np.ones((n, 1)), B, G])
     fit = LeastSquaresFit.fit(X, y)
     L = np.hstack([np.ones((ng, 1)), np.full((ng, nb), 1.0 / nb), np.eye(ng)])
     est = fit.estimate(L).ravel()
-    V = fit.variance(L, ms_err)
-    estimable = [fit.is_estimable(L[i]) for i in range(ng)]
+    V = fit.variance(L, ms_err if ms_err > 0 else np.nan)
+    estimable = fit.estimable(L)
     raw = d.groupby(spec.genotype)[trait].agg(["mean", "count"]).reindex(glev)
     means = pd.DataFrame({
         "genotype": glev,
@@ -208,7 +213,7 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
     iu = np.triu_indices(ng, 1)
     se_pairs = np.sqrt(np.diag(V)[iu[0]] + np.diag(V)[iu[1]] - 2 * V[iu])
     if balanced:
-        se_d = float(np.sqrt(2 * ms_err / nb))
+        se_d = float(np.sqrt(2 * ms_err / nb)) if ms_err > 0 else float("nan")
         se_tab = pd.DataFrame([{
             "comparison": "between two genotypes", "se_d": se_d,
             "cd": base.critical_difference(se_d, err_df, spec.alpha), "alpha": spec.alpha,
@@ -217,8 +222,9 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
         se_tab = pd.DataFrame([
             {"comparison": f"between two genotypes ({lab} over all pairs)", "se_d": v,
              "cd": base.critical_difference(v, err_df, spec.alpha), "alpha": spec.alpha}
-            for lab, v in (("mean", float(np.mean(se_pairs))), ("min", float(np.min(se_pairs))),
-                           ("max", float(np.max(se_pairs))))
+            for lab, v in ((("mean", float(np.mean(se_pairs))), ("min", float(np.min(se_pairs))),
+                            ("max", float(np.max(se_pairs)))) if ms_err > 0 else
+                           (("mean", np.nan), ("min", np.nan), ("max", np.nan)))
         ])
         flags.append(Flag("UNEQUAL_SED", Severity.INFO,
                           "Unbalanced data: SE(d) differs between pairs; pair-specific values "
@@ -234,7 +240,8 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
         standard_errors=se_tab, variance_components=vcs, cv_percent=float(cv),
         error_df=err_df, error_ms=float(ms_err), flags=tuple(flags),
         extra={"balanced": balanced,
-               "tukey_nonadditivity": tukey_nonadditivity(y, [("Block", B), ("Genotype", G)], fit.X @ fit.beta),
+               "tukey_nonadditivity": None if degenerate else
+               tukey_nonadditivity(y, [("Block", B), ("Genotype", G)], fit.X @ fit.beta),
                "residuals": base.residual_frame(
                    fit, d.index, ms_err,
                    {"genotype": d[spec.genotype].to_numpy(), "block": d[spec.block].to_numpy()}),
@@ -246,6 +253,7 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
 
 def analyse_rcbd(data: pd.DataFrame, spec: RCBDSpec) -> DesignResult:
     """Analyse one or more traits from an RCBD. `data` is not modified."""
+    base.require_distinct({"genotype": spec.genotype, "block": spec.block}, spec.traits)
     base.require_columns(data, [spec.genotype, spec.block, *spec.traits])
     base.check_numeric(data, spec.traits)
     base.factor_missing(data, [spec.genotype, spec.block])

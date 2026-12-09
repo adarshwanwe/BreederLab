@@ -7,8 +7,6 @@ can silently alter the original observations.
 
 from __future__ import annotations
 
-import io
-
 import pandas as pd
 import streamlit as st
 
@@ -171,9 +169,3 @@ def source_info() -> dict:
     raw: RawTable = st.session_state.raw
     return {"filename": raw.filename, "sheet": raw.sheet, "file_sha256": raw.sha256,
             "rows": len(raw.text), "columns": raw.text.shape[1]}
-
-
-def excel_bytes_of(df: pd.DataFrame) -> bytes:
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False)
-    return buf.getvalue()

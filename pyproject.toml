@@ -1,6 +1,6 @@
 [project]
 name = "breederlab"
-version = "0.1.0"
+version = "0.2.1"
 description = "Statistical engine for plant breeding field experiments"
 requires-python = ">=3.11"
 

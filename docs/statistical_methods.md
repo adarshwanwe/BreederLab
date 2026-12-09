@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.1.0)
+# BreederLab — statistical methods (engine v0.2.1)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **RCBD**, and the **augmented RCBD**. Each
@@ -183,7 +183,26 @@ In all three, σ²p = σ²g + σ²ₑ (single-plot basis).
 
 ---
 
-## 4. Not yet implemented
+## 4. Numerical and reporting safeguards (added after the v0.2.1 audit; see AUDIT.md)
+
+* **Rounding floor.** Any sum of squares ≤ n(10³ ε max|y|)² is set to exactly 0, where
+  ε = 2.2·10⁻¹⁶. If the residual SS is at this floor, the trait is flagged
+  ZERO_ERROR_VARIANCE (BLOCKING). If the total SS is at it, the trait is flagged
+  CONSTANT_TRAIT. In either case F-tests, SE(d), CD and residual diagnostics are not
+  reported, and sign-of-noise "negative variance" flags are suppressed. Real variation
+  down to about 10⁻⁹ max|y| per plot lies far above the floor.
+* **Negative phenotypic variance.** With the exact coefficient k < 1 (augmented tests),
+  σ²p = σ²g + σ²e can be negative. This is flagged NEGATIVE_SIGMA2_P (BLOCKING): no
+  heritability, PCV or genetic advance may be derived from it.
+* **Replicated test entries** (non-standard augmented layout) have no single block.
+  Every pair involving one is reported as a separate class, "pairs involving replicated
+  tests", and never as a same-block or different-block pair.
+* **Report interpretation** states only tests of adjusted effects. A row "ignoring" other
+  terms still contains their effects, so it is never interpreted. For blocks, the
+  interpretation uses Block (eliminating treatments/genotypes).
+* **Estimability** is checked for all LS means in one batch (X⁺X formed once).
+
+## 5. Not yet implemented
 
 Genetic parameters (GCV, PCV, h², GA), association and path analysis,
 alpha lattice, diagnostics, multivariate methods, reporting and the UI.

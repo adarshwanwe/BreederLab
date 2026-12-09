@@ -1,0 +1,25 @@
+E             comparison failed
+        the passed in level, and sort are 'global'.
+        # validate that the passed single level is compatible with the passed
+                        raise ValueError("No group keys passed!")
+        # a passed-in Grouper, directly convert
+PASSED tests/audit/test_audit_regressions.py::test_D1_small_but_real_error_still_tested
+PASSED tests/audit/test_audit_regressions.py::test_D5_same_column_in_two_roles_is_a_specification_error[spec1]
+PASSED tests/audit/test_audit_regressions.py::test_D7_semicolon_csv_still_sniffed
+FAILED tests/audit/test_audit_regressions.py::test_D1_zero_error_variance_gives_no_f_test_and_is_flagged
+FAILED tests/audit/test_audit_regressions.py::test_D1_constant_trait_flagged_no_spurious_negative_variance
+FAILED tests/audit/test_audit_regressions.py::test_D2_negative_phenotypic_variance_flagged
+FAILED tests/audit/test_audit_regressions.py::test_D3_interpretation_uses_adjusted_tests_only[rcbd_unbalanced]
+FAILED tests/audit/test_audit_regressions.py::test_D3_interpretation_uses_adjusted_tests_only[augmented]
+FAILED tests/audit/test_audit_regressions.py::test_D4_replicated_tests_not_classified_by_first_block
+FAILED tests/audit/test_audit_regressions.py::test_D5_same_column_in_two_roles_is_a_specification_error[spec0]
+FAILED tests/audit/test_audit_regressions.py::test_D5_augmented_roles_distinct
+FAILED tests/audit/test_audit_regressions.py::test_D6_infinity_text_is_an_invalid_observation
+FAILED tests/audit/test_audit_regressions.py::test_D7_single_column_csv_reads
+FAILED tests/audit/test_audit_regressions.py::test_D8_excel_contains_no_formula_cells_from_user_text
+FAILED tests/audit/test_audit_regressions.py::test_D9_csv_export_neutralises_formula_prefixes
+FAILED tests/audit/test_audit_regressions.py::test_D10_pdf_escapes_markup_in_user_text
+FAILED tests/audit/test_audit_regressions.py::test_D11_filename_not_rendered_as_html
+FAILED tests/audit/test_audit_regressions.py::test_D12_estimability_checked_in_one_batch
+FAILED tests/audit/test_audit_regressions.py::test_D13_reference_script_does_not_touch_committed_fixtures
+16 failed, 3 passed, 1 deselected in 9.16s

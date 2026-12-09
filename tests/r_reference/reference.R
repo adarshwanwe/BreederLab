@@ -9,7 +9,10 @@ suppressPackageStartupMessages({
   library(jsonlite); library(emmeans); library(lme4)
 })
 emm_options(lmer.df = "asymptotic")
-DATA <- "tests/golden/data"; OUT <- "tests/golden/expected"
+# Optional argument: output directory (default: the committed fixtures). The test suite
+# passes a temporary directory so it never rewrites committed reference data (audit D13).
+args <- commandArgs(trailingOnly = TRUE)
+DATA <- "tests/golden/data"; OUT <- if (length(args) >= 1) args[1] else "tests/golden/expected"
 dir.create(OUT, showWarnings = FALSE)
 
 anova_list <- function(a) {
