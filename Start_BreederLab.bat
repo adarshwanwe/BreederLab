@@ -57,6 +57,5 @@ exit /b 1
 echo.
 echo  Setup failed (see the messages above). Check your internet connection,
 echo  delete the ".venv" folder inside BreederLab, and double-click this file again.
-if exist ".venv" echo  (A partial ".venv" folder was left behind - delete it before retrying.)
 pause
 exit /b 1
