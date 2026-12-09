@@ -1,0 +1,165 @@
+"""BreederLab vs independent R calculations (tests/r_reference/reference.R).
+
+R reference: base lm()/anova(), emmeans (LS means, pairwise SEs), lme4 (REML),
+plus Federer's hand formulas. Expected values are committed as JSON so the
+tests do not require R; `test_r_fixtures_reproducible` regenerates them when
+Rscript is available.
+"""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
+from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
+
+HERE = Path(__file__).parent
+ROOT = HERE.parent.parent
+RTOL = 1e-9
+
+
+def load(name):
+    return (pd.read_csv(HERE / "data" / f"{name}.csv"),
+            json.loads((HERE / "expected" / f"{name}.json").read_text()))
+
+
+def ref_rows(rows):
+    return {r["source"]: r for r in rows}
+
+
+# ------------------------------------------------------------------ RCBD
+@pytest.mark.parametrize("name", ["rcbd_balanced", "rcbd_missing", "rcbd_lowvar"])
+def test_rcbd_against_r(name):
+    data, ref = load(name)
+    res = analyse_rcbd(data, RCBDSpec(genotype="genotype", block="block", traits=["yield"]))["yield"]
+    balanced = res.extra["balanced"]
+    a1 = ref_rows(ref["anova_block_first"])
+    t1 = res.anova[0]
+    g_lab = "Genotype" if balanced else "Genotype (eliminating blocks)"
+    b_lab = "Block" if balanced else "Block (ignoring genotypes)"
+    for ours, theirs in ((g_lab, "genotype"), (b_lab, "block")):
+        assert t1.row(ours).ss == pytest.approx(a1[theirs]["ss"], rel=RTOL)
+        assert t1.row(ours).df == a1[theirs]["df"]
+        assert t1.row(ours).f == pytest.approx(a1[theirs]["f"], rel=RTOL)
+    assert res.error_ms == pytest.approx(ref["mse"], rel=RTOL)
+    assert res.error_df == ref["df_error"]
+    assert res.cv_percent == pytest.approx(ref["cv"], rel=RTOL)
+    if not balanced:
+        a2 = ref_rows(ref["anova_genotype_first"])
+        t2 = res.anova[1]
+        assert t2.row("Genotype (ignoring blocks)").ss == pytest.approx(a2["genotype"]["ss"], rel=RTOL)
+        assert t2.row("Block (eliminating genotypes)").ss == pytest.approx(a2["block"]["ss"], rel=RTOL)
+
+    lsm = pd.DataFrame(ref["ls_means"]).set_index("genotype")
+    ours = res.means.set_index("genotype")
+    np.testing.assert_allclose(ours.loc[lsm.index, "ls_mean"], lsm["ls_mean"], rtol=RTOL)
+    np.testing.assert_allclose(ours.loc[lsm.index, "se_mean"], lsm["se"], rtol=1e-8)
+
+    pairs = pd.DataFrame(ref["pairs"])
+    sp = res.extra["se_d_pairs"]
+    look = {frozenset((a, b)): s for a, b, s in zip(sp.g1, sp.g2, sp.se_d)}
+    ours_se = np.array([look[frozenset((a, b))] for a, b in zip(pairs.a, pairs.b)])
+    np.testing.assert_allclose(ours_se, pairs.se, rtol=1e-8)
+
+    if balanced:
+        se = res.standard_errors.iloc[0]
+        assert se.se_d == pytest.approx(ref["sed"], rel=RTOL)
+        assert se.cd == pytest.approx(ref["cd05"], rel=1e-8)
+        vc = res.variance_components[0]
+        assert vc.sigma2_g == pytest.approx(ref["sigma2_g_anova"], rel=RTOL)
+        if ref["sigma2_g_anova"] > 0:  # REML = ANOVA estimator when balanced & positive
+            assert vc.sigma2_g == pytest.approx(ref["sigma2_g_reml"], rel=1e-5)
+            assert vc.sigma2_e == pytest.approx(ref["sigma2_e_reml"], rel=1e-5)
+
+
+# ------------------------------------------------------------ Augmented RCBD
+SPEC = AugmentedRCBDSpec(entry="entry", block="block", traits=["yield"], entry_type="type")
+
+
+@pytest.mark.parametrize("name", ["aug_standard", "aug_large", "aug_missing_check"])
+def test_augmented_against_r(name):
+    data, ref = load(name)
+    res = analyse_augmented_rcbd(data, SPEC)["yield"]
+    t1, t2 = res.anova
+    aT, aB, aS = (ref_rows(ref[k]) for k in ("anova_treat_adjusted", "anova_block_adjusted", "anova_split"))
+
+    assert res.error_df == ref["df_error"]
+    assert res.error_ms == pytest.approx(ref["mse"], rel=RTOL)
+    # Table I
+    assert t1.row("Block (ignoring treatments)").ss == pytest.approx(aT["block"]["ss"], rel=RTOL)
+    assert t1.row("Treatment (eliminating blocks)").ss == pytest.approx(aT["entry"]["ss"], rel=RTOL)
+    assert t1.row("Treatment (eliminating blocks)").f == pytest.approx(aT["entry"]["f"], rel=RTOL)
+    assert t1.row("  Check").ss == pytest.approx(ref["ss_check_elim_blocks"], rel=RTOL)
+    assert t1.row("    Test (elim. blocks, checks, test vs check)").ss == pytest.approx(aS["tst"]["ss"], rel=RTOL)
+    tvc = aS["grp"]["ss"] - ref["ss_check_elim_blocks"]
+    assert t1.row("    Test vs Check (elim. blocks, checks)").ss == pytest.approx(tvc, rel=1e-8, abs=1e-9)
+    # Table II
+    assert t2.row("Treatment (ignoring blocks)").ss == pytest.approx(aB["entry"]["ss"], rel=RTOL)
+    assert t2.row("Block (eliminating treatments)").ss == pytest.approx(aB["block"]["ss"], rel=RTOL)
+    assert t2.row("Block (eliminating treatments)").f == pytest.approx(aB["block"]["f"], rel=RTOL)
+    assert t2.row("  Check").ss == pytest.approx(ref["ss_check_ign_blocks"], rel=RTOL)
+    assert t2.row("  Test").ss == pytest.approx(ref["ss_test_ign_blocks"], rel=RTOL)
+    assert t2.row("  Test vs Check").ss == pytest.approx(ref["ss_tvc_ign_blocks"], rel=1e-8, abs=1e-9)
+
+    # LS (adjusted) means and SEs vs emmeans
+    lsm = pd.DataFrame(ref["ls_means"]).set_index("entry")
+    ours = res.means.set_index("entry")
+    np.testing.assert_allclose(ours.loc[lsm.index, "adjusted_mean"], lsm["ls_mean"], rtol=RTOL)
+    np.testing.assert_allclose(ours.loc[lsm.index, "se_mean"], lsm["se"], rtol=1e-8)
+    # four comparison types vs emmeans pairwise SEs
+    rse = pd.DataFrame(ref["se_by_type"]).set_index("type")["se"]
+    se = res.standard_errors.set_index("comparison")["se_d"]
+    np.testing.assert_allclose(se.loc[rse.index], rse, rtol=1e-8)
+
+    if name != "aug_missing_check":  # Federer hand formulas: standard layout only
+        assert res.error_df == (ref["b"] - 1) * (ref["c"] - 1)
+        assert t1.row("Error").ss == pytest.approx(ref["ss_error_check_interaction"], rel=RTOL)
+        fed = pd.DataFrame(ref["federer_adj_test"]).set_index("entry")["adj"]
+        np.testing.assert_allclose(ours.loc[fed.index, "adjusted_mean"], fed, rtol=RTOL)
+        for chk, v in ref["federer_check_means"].items():
+            assert ours.loc[chk, "adjusted_mean"] == pytest.approx(v, rel=RTOL)
+        for k, v in ref["federer_se"].items():
+            assert se.loc[k] == pytest.approx(v, rel=1e-10)
+
+
+@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R not installed")
+def test_r_fixtures_reproducible(tmp_path):
+    """Re-run the R script and confirm the committed fixtures are what R produces."""
+    before = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
+    subprocess.run(["Rscript", "tests/r_reference/reference.R"], cwd=ROOT, check=True,
+                   capture_output=True)
+    after = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
+    assert before == after
+
+
+# ------------------------------------------------------------ Diagnostics
+from breederlab.statistical_analysis.diagnostics import residual_diagnostics  # noqa: E402
+
+
+@pytest.mark.parametrize("name, design", [("rcbd_balanced", "rcbd"), ("rcbd_missing", "rcbd"),
+                                          ("aug_standard", "aug")])
+def test_diagnostics_against_r(name, design):
+    data = pd.read_csv(HERE / "data" / f"{name}.csv")
+    ref = json.loads((HERE / "expected" / f"diag_{name}.json").read_text())
+    if design == "rcbd":
+        res = analyse_rcbd(data, RCBDSpec(genotype="genotype", block="block", traits=["yield"]))["yield"]
+    else:
+        res = analyse_augmented_rcbd(data, SPEC)["yield"]
+    tk = res.extra["tukey_nonadditivity"]
+    assert tk.statistic == pytest.approx(ref["tukey_f"], rel=1e-7)
+    assert tk.p == pytest.approx(ref["tukey_p"], rel=1e-6)
+    assert tk.df == f"1, {ref['tukey_df2']}"
+    rf = res.extra["residuals"]
+    r_stud = np.array([np.nan if v in ("NA", "NaN", None) else v for v in ref["studentized"]], float)
+    ok = rf["informative"].to_numpy()
+    np.testing.assert_allclose(rf["studentized"].to_numpy()[ok], r_stud[ok], rtol=1e-7)
+    sw, bf = residual_diagnostics(rf)
+    assert sw.statistic == pytest.approx(ref["shapiro_w"], rel=1e-7)
+    assert sw.p == pytest.approx(ref["shapiro_p"], rel=1e-5)
+    assert bf.statistic == pytest.approx(ref["bf_f"], rel=1e-7)
+    assert bf.p == pytest.approx(ref["bf_p"], rel=1e-6)

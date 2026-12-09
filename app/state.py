@@ -1,0 +1,179 @@
+"""Session state and cached calls into the service layer.
+
+The analysis dataset is always rebuilt from the untouched upload
+(RawTable) plus the logged transforms, so nothing a user does in the UI
+can silently alter the original observations.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pandas as pd
+import streamlit as st
+
+from breederlab.core.exceptions import BreederLabError
+from breederlab.data_processing.io import (
+    DEFAULT_MISSING_CODES,
+    RawTable,
+    infer_types,
+    numeric_with_invalid_as_missing,
+    read_table,
+)
+from breederlab.data_processing.transforms import TransformLog
+from breederlab.data_processing.validation import validate_dataset
+from breederlab.services import analysis as svc
+
+DEFAULTS = {
+    "project_name": "Untitled project",
+    "author": "",
+    "raw": None,  # RawTable
+    "is_example": False,
+    "missing_codes": list(DEFAULT_MISSING_CODES),
+    "invalid_to_missing": [],  # columns explicitly converted
+    "transform_log": None,
+    "design": "rcbd",
+    "roles": {},  # entity, block, entry_type, check_value, checks, traits, alpha, check_mode
+    "result": None,
+    "result_key": None,
+}
+
+
+def init() -> None:
+    for k, v in DEFAULTS.items():
+        if k not in st.session_state:
+            st.session_state[k] = TransformLog() if k == "transform_log" else (
+                v.copy() if isinstance(v, (list, dict)) else v)
+
+
+def reset_data() -> None:
+    for k in ("raw", "result", "result_key"):
+        st.session_state[k] = None
+    st.session_state.invalid_to_missing = []
+    st.session_state.transform_log = TransformLog()
+    st.session_state.roles = {}
+    st.session_state.is_example = False
+
+
+def load_upload(content: bytes, name: str, sheet: str | None) -> None:
+    raw = read_table(content, name, sheet)
+    reset_data()
+    st.session_state.raw = raw
+
+
+def load_upload_cb(content: bytes, name: str, sheet: str | None) -> None:
+    """Button callback (runs before widgets are drawn)."""
+    try:
+        load_upload(content, name, sheet)
+        st.session_state.load_error = None
+    except BreederLabError as exc:
+        st.session_state.load_error = str(exc)
+
+
+def load_example(design: str) -> None:
+    """Button callback (runs before widgets are drawn, so it may rename the project)."""
+    df = svc.example_dataset(design)
+    content = df.to_csv(index=False).encode()
+    reset_data()
+    st.session_state.raw = read_table(content, f"example_{design}_SIMULATED.csv")
+    st.session_state.is_example = True
+    st.session_state.design = design
+    if design == "rcbd":
+        st.session_state.roles = dict(entity="genotype", block="block", traits=[
+            "grain_yield", "plant_height", "days_to_flowering"], alpha=0.05)
+    else:
+        st.session_state.roles = dict(entity="entry", block="block", entry_type="type", check_value="check",
+                                      check_mode="column", traits=["seed_yield_per_plant", "plant_height"],
+                                      alpha=0.05)
+    if st.session_state.project_name == DEFAULTS["project_name"]:
+        st.session_state.project_name = f"Example ({'RCBD' if design == 'rcbd' else 'augmented RCBD'})"
+
+
+def role_columns() -> tuple[str, ...]:
+    r = st.session_state.roles
+    cols = [r.get("entity"), r.get("block")]
+    if st.session_state.design == "augmented" and r.get("check_mode", "column") == "column":
+        cols.append(r.get("entry_type"))
+    return tuple(c for c in cols if c)
+
+
+def typed():
+    raw: RawTable = st.session_state.raw
+    return infer_types(raw, tuple(st.session_state.missing_codes), text_columns=role_columns())
+
+
+def analysis_data() -> pd.DataFrame:
+    """Typed data + explicitly requested conversions (logged)."""
+    t = typed()
+    conv = [c for c in st.session_state.invalid_to_missing if c in t.data.columns]
+    return numeric_with_invalid_as_missing(t, conv) if conv else t.data
+
+
+def numeric_columns(df: pd.DataFrame) -> list[str]:
+    return [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+
+
+def current_spec():
+    r = st.session_state.roles
+    d = st.session_state.design
+    if not r.get("entity") or not r.get("block") or not r.get("traits"):
+        return None
+    try:
+        if d == "rcbd":
+            return svc.build_spec("rcbd", genotype=r["entity"], block=r["block"], traits=r["traits"],
+                                  alpha=r.get("alpha", 0.05))
+        if r.get("check_mode", "column") == "column":
+            return svc.build_spec("augmented", entry=r["entity"], block=r["block"], traits=r["traits"],
+                                  entry_type=r.get("entry_type"), check_value=str(r.get("check_value", "check")),
+                                  alpha=r.get("alpha", 0.05))
+        return svc.build_spec("augmented", entry=r["entity"], block=r["block"], traits=r["traits"],
+                              checks=[str(c) for c in r.get("checks", [])], alpha=r.get("alpha", 0.05))
+    except (ValueError, BreederLabError):
+        return None
+
+
+def current_key(df: pd.DataFrame, spec) -> str:
+    from breederlab.core.provenance import dataframe_hash
+
+    return f"{st.session_state.design}|{dataframe_hash(df)}|{svc.spec_key(spec)}"
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def cached_run(df: pd.DataFrame, design: str, spec_json: str):
+    import json
+
+    spec = svc.DESIGNS[design].spec_cls(**json.loads(spec_json))
+    return svc.run_analysis(df, design, spec)
+
+
+def validation(df: pd.DataFrame):
+    r = st.session_state.roles
+    t = typed()
+    return validate_dataset(df, genotype=r.get("entity"), block=r.get("block"), traits=r.get("traits", []),
+                            invalid_cells=t.invalid_cells if not st.session_state.invalid_to_missing else
+                            t.invalid_cells[~t.invalid_cells["column"].isin(st.session_state.invalid_to_missing)],
+                            missing_code_counts=t.missing_code_counts)
+
+
+def result_is_current() -> bool:
+    if st.session_state.result is None or st.session_state.raw is None:
+        return False
+    spec = current_spec()
+    if spec is None:
+        return False
+    try:
+        return current_key(analysis_data(), spec) == st.session_state.result_key
+    except Exception:
+        return False
+
+
+def source_info() -> dict:
+    raw: RawTable = st.session_state.raw
+    return {"filename": raw.filename, "sheet": raw.sheet, "file_sha256": raw.sha256,
+            "rows": len(raw.text), "columns": raw.text.shape[1]}
+
+
+def excel_bytes_of(df: pd.DataFrame) -> bytes:
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False)
+    return buf.getvalue()

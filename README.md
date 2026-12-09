@@ -1,0 +1,95 @@
+# BreederLab (v0.1.0)
+
+A locally run dashboard and statistical engine for analysing plant breeding
+field trials.
+
+**Implemented:** data upload and validation; RCBD; augmented RCBD (Federer);
+residual diagnostics; interactive plots; Excel and PDF reports.
+
+**Not yet implemented:** genetic parameters (GCV, PCV, h², GA), association
+and path analysis, alpha lattice, PCA.
+
+## Install and run
+
+```bash
+cd breederlab
+python -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app/streamlit_app.py     # opens http://localhost:8501
+```
+
+To run the tests as well:
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                 # 94 tests, about 1 minute
+pytest -m "not slow"                   # skip the Monte Carlo tests
+```
+
+Tested with Python 3.13, Streamlit 1.68, NumPy 2.5, SciPy 1.18, pandas 3.0
+and Plotly 7.2. The target is Python 3.11 or later.
+
+## Using the dashboard
+
+1. **Data.** Upload a CSV or Excel file with one row per plot, or load a
+   simulated example. Simulated data are labelled as such on every page and
+   in every report. The Data checks tab lists missing values, duplicates,
+   non-numeric entries and possible outliers. Nothing is changed unless you
+   explicitly convert invalid entries to missing, and that change is logged.
+2. **Design & analysis.** Choose RCBD or augmented RCBD, map the genotype
+   (or entry), block and check columns, pick traits and α, review the
+   layout check, then run.
+3. **Results.** A summary across traits; for each trait: ANOVA tables,
+   adjusted means, SE(d)/CD, variance components (with method and basis),
+   diagnostics and warnings.
+4. **Plots.** Ranking of adjusted means ± SE (checks highlighted),
+   distributions, values by block, block effects, residual plots and
+   variance components.
+5. **Reports.** An Excel workbook (numeric values, sortable means, methods,
+   provenance, change log) and a PDF report (methods, per-trait
+   interpretation and tables, figures, appendix).
+
+If you change the data or settings after a run, the results are marked as
+out of date, and exports are blocked until you re-run.
+
+## Architecture
+
+```
+app/                       presentation only (Streamlit)
+  streamlit_app.py         entry point, navigation, sidebar status
+  state.py                 session state; the analysis dataset is always rebuilt
+                           from the untouched upload plus logged changes
+  ui.py, views/*.py        pages: Data, Design & analysis, Results, Plots, Reports, Methods
+breederlab/
+  core/                    result types, warnings, provenance, exceptions
+  data_processing/         reading files without silent conversion, validation, change log
+  experimental_designs/    rcbd.py, augmented_rcbd.py
+  statistical_analysis/    least-squares engine, diagnostics
+  services/                the only layer the app calls; arranges engine output
+  visualization/           Plotly figures built from results (no statistics)
+  reporting/               Excel, PDF, methods text, static figures
+docs/statistical_methods.md
+tests/                     unit, golden (vs R), property, simulation, app (AppTest)
+```
+
+`tests/unit/test_architecture.py` enforces the layer rule: the engine
+modules import nothing from Streamlit, Plotly, matplotlib, ReportLab,
+openpyxl, services, visualization or reporting.
+
+## How results are verified
+
+| Suite | What it checks |
+|---|---|
+| `tests/unit` | Exact hand calculations (textbook RCBD, Federer's augmented formulas); validation, data reading, reports, layer rules |
+| `tests/golden` | Independent R 4.3.3 (`lm`/`anova`, `emmeans`, `lme4`, `car`): ANOVA, LS means, every pairwise SE, Tukey non-additivity, studentized residuals, Shapiro–Wilk, Brown–Forsythe |
+| `tests/property` | Hypothesis-generated datasets: SS partitions, invariance to affine transforms, row order and relabelling |
+| `tests/simulation` | Monte Carlo: unbiased variance components, nominal F-test size |
+| `tests/app` | Headless end-to-end runs of the dashboard; displayed numbers equal the engine's |
+
+To regenerate the R reference values (requires R with jsonlite, emmeans, lme4 and car):
+
+```bash
+python tests/golden/make_data.py
+Rscript tests/r_reference/reference.R
+```

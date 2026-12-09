@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="32" viewBox="0 0 180 32">
+  <g transform="translate(2,4)">
+    <path d="M12 24 C12 14 12 10 12 4" stroke="#1b64be" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <path d="M12 12 C6 12 3 8 3 4 C8 4 12 7 12 12 Z" fill="#257de0"/>
+    <path d="M12 16 C18 16 21 12 21 8 C16 8 12 11 12 16 Z" fill="#1b64be"/>
+  </g>
+  <text x="30" y="22" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#1f2a37">Breeder<tspan fill="#1b64be">Lab</tspan></text>
+</svg>
