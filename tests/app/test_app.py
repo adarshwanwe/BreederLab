@@ -1,0 +1,105 @@
+"""Headless end-to-end tests of the Streamlit app (streamlit.testing AppTest).
+
+They walk the workflow: load data -> choose design -> run -> results/plots/reports.
+They check that no page raises, and that numbers displayed equal the engine's.
+"""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+APP = str(Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py")
+TIMEOUT = 120
+
+
+def _fresh():
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT)
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _load_example(at, design):
+    at.segmented_control(key="data_source").set_value("Simulated example").run()
+    at.selectbox[0].set_value(design).run()
+    next(b for b in at.button if b.label == "Load example").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["raw"] is not None and at.session_state["is_example"]
+    return at
+
+
+def _run_analysis(at):
+    at.switch_page("views/design.py").run()
+    assert not at.exception, at.exception
+    next(b for b in at.button if b.label == "Run analysis").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["result"] is not None
+    return at
+
+
+def test_landing_page_renders():
+    at = _fresh()
+    assert any("Data" == t.value for t in at.title)
+    assert any("No data loaded" in i.value for i in at.info)
+
+
+@pytest.mark.parametrize("design", ["rcbd", "augmented"])
+def test_full_workflow(design):
+    at = _run_analysis(_load_example(_fresh(), design))
+    res = at.session_state["result"]
+
+    at.switch_page("views/results.py").run()
+    assert not at.exception, at.exception
+    trait = list(res.traits)[0]
+    shown = {m.label: m.value for m in at.metric}
+    assert shown["Error df"] == str(res[trait].error_df)
+    assert shown["Plots analysed"] == str(res[trait].n_obs)
+    summary = at.dataframe[0].value
+    assert list(summary["Trait"]) == list(res.traits)
+    assert summary["MS error"].iloc[0] == pytest.approx(res[trait].error_ms)
+    assert any("SIMULATED example data" in m.value for m in at.markdown)  # banner present
+
+    at.switch_page("views/plots.py").run()
+    assert not at.exception, at.exception
+
+    at.switch_page("views/reports.py").run()
+    assert not at.exception, at.exception
+    assert any(b.label == "Build PDF" for b in at.button)
+    next(b for b in at.button if b.label == "Build PDF").click().run()
+    assert not at.exception, at.exception
+
+    at.switch_page("views/methods.py").run()
+    assert not at.exception, at.exception
+
+
+def test_changing_settings_marks_results_stale():
+    at = _run_analysis(_load_example(_fresh(), "rcbd"))
+    at.select_slider[0].set_value(0.01).run()  # alpha changes -> result out of date
+    assert not at.exception
+    assert any("changed since the last run" in w.value for w in at.warning)
+    at.switch_page("views/reports.py").run()
+    assert any("Re-run the analysis before exporting" in e.value for e in at.error)
+
+
+def test_upload_with_invalid_entries_requires_explicit_conversion(tmp_path):
+    csv = ("genotype,block,yield\n" + "\n".join(
+        f"G{g},R{r},{'bad' if (g, r) == (1, 1) else 10 + g + r * 0.5}" for g in range(1, 6) for r in range(1, 4)))
+    at = _fresh()
+    at.file_uploader[0].upload("trial.csv", csv.encode(), "text/csv").run()
+    next(b for b in at.button if b.label == "Load data").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["raw"].filename == "trial.csv"
+    # 'yield' is not numeric yet -> blocked; data-check tab lists the bad cell
+    assert any("non-numeric" in e.value.lower() or "invalid" in e.value.lower() for e in list(at.error) + list(at.warning))
+    form_ms = [m for m in at.multiselect if m.label == "Columns to convert"][0]
+    form_ms.set_value(["yield"])
+    [c for c in at.checkbox if c.label.startswith("I confirm")][0].check()
+    at.form_submit_button[0].click().run()
+    assert at.session_state["invalid_to_missing"] == ["yield"]
+    log = at.session_state["transform_log"].as_records()
+    assert log[-1]["action"] == "invalid_to_missing" and log[-1]["n_affected"] == 1
+    _run_analysis(at)
+    res = at.session_state["result"]
+    assert res["yield"].n_obs == 14 and any(f.code == "MISSING_TRAIT_VALUES" for f in res["yield"].flags)

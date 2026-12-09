@@ -1,0 +1,81 @@
+r"""Model diagnostics on residuals.
+
+Tukey's one-degree-of-freedom test for non-additivity (Tukey 1949)
+    The squared fitted values q = \hat{y}^2 are added as a regressor after all
+    model terms. SS_N = SS(q | model) has 1 df, and
+        F = SS_N / [(SS_E - SS_N) / (df_E - 1)]  on (1, df_E - 1).
+    For a balanced RCBD this equals Tukey's classical formula. A significant
+    result suggests multiplicative block x genotype effects, which a
+    transformation such as log may remove.
+
+Shapiro-Wilk normality test on internally studentized residuals of
+informative plots (Shapiro & Wilk 1965). Unreplicated test entries in an
+augmented design have leverage 1 and are excluded automatically.
+
+Brown-Forsythe test of equal residual variance across blocks: Levene's test
+with median centring (Brown & Forsythe 1974).
+
+All three are screening tools. With few error df they have low power, and
+"not significant" does not show that an assumption holds.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from breederlab.statistical_analysis.linear import SequentialDecomposition
+
+
+@dataclass(frozen=True)
+class TestResult:
+    name: str
+    statistic: float
+    df: str
+    p: float
+    n: int
+    note: str = ""
+
+
+def tukey_nonadditivity(y: np.ndarray, terms: list[tuple[str, np.ndarray]],
+                        fitted: np.ndarray) -> TestResult | None:
+    q = (fitted - fitted.mean()) ** 2  # centring changes nothing in the span; improves conditioning
+    dec = SequentialDecomposition.build(terms + [("nonadd", q[:, None])])
+    if dec.dfs[-1] != 1 or dec.residual_df < 1:
+        return None
+    ss_n = float(dec.ss(y)[-1])
+    ss_r = dec.residual_ss(y)
+    df_r = dec.residual_df
+    if ss_r <= 0:
+        return None
+    f = ss_n / (ss_r / df_r)
+    return TestResult("Tukey 1-df non-additivity", f, f"1, {df_r}",
+                      float(stats.f.sf(f, 1, df_r)), len(y))
+
+
+def shapiro_wilk(studentized: pd.Series) -> TestResult | None:
+    x = studentized.dropna().to_numpy()
+    if len(x) < 3 or np.ptp(x) == 0:
+        return None
+    note = "n > 5000: p-value approximate" if len(x) > 5000 else ""
+    w, p = stats.shapiro(x)
+    return TestResult("Shapiro-Wilk (studentized residuals)", float(w), "-", float(p), len(x), note)
+
+
+def brown_forsythe(residuals: pd.Series, groups: pd.Series) -> TestResult | None:
+    ok = residuals.notna()
+    samples = [g.to_numpy() for _, g in residuals[ok].groupby(groups[ok]) if len(g) >= 2]
+    if len(samples) < 2:
+        return None
+    stat, p = stats.levene(*samples, center="median")
+    n = sum(len(s) for s in samples)
+    return TestResult("Brown-Forsythe (equal variance across blocks)", float(stat),
+                      f"{len(samples) - 1}, {n - len(samples)}", float(p), n)
+
+
+def residual_diagnostics(resid: pd.DataFrame, group_col: str = "block") -> list[TestResult]:
+    out = [shapiro_wilk(resid["studentized"]), brown_forsythe(resid["residual"], resid[group_col])]
+    return [t for t in out if t is not None]

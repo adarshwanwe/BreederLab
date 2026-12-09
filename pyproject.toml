@@ -1,0 +1,11 @@
+[project]
+name = "breederlab"
+version = "0.1.0"
+description = "Statistical engine for plant breeding field experiments"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["slow: Monte Carlo tests (a minute or so)"]
+filterwarnings = ["error::RuntimeWarning"]
