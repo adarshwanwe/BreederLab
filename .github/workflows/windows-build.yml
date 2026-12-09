@@ -1,0 +1,92 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the installer to a GitHub Release on version tags
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt "pyinstaller>=6.10,<7" "pywebview>=5.3,<7"
+
+      - name: Test suite on Windows (Monte Carlo tests excluded)
+        run: python -m pytest -q -m "not slow"
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import breederlab; print(breederlab.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build application folder (PyInstaller)
+        run: pyinstaller packaging/breederlab.spec --noconfirm
+
+      - name: Self-test the packaged program
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\selftest-build.txt"
+          $p = Start-Process -FilePath "dist\BreederLab\BreederLab.exe" -ArgumentList "--selftest", $log -Wait -PassThru
+          Get-Content $log
+          if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+      - name: Install silently and self-test the installed copy
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\installer\BreederLab-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer failed ($($p.ExitCode))" }
+          $exe = "$env:LOCALAPPDATA\Programs\BreederLab\BreederLab.exe"
+          if (-not (Test-Path $exe)) { throw "installed exe not found" }
+          $log = "$env:RUNNER_TEMP\selftest-installed.txt"
+          $q = Start-Process -FilePath $exe -ArgumentList "--selftest", $log -Wait -PassThru
+          Get-Content $log
+          if ($q.ExitCode -ne 0) { throw "installed self-test failed ($($q.ExitCode))" }
+          Copy-Item $log dist\installer\
+
+      - name: Upload installer (build artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BreederLab-Setup-${{ steps.ver.outputs.version }}
+          path: dist/installer/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/installer/BreederLab-Setup-*.exe
+            dist/installer/selftest-installed.txt
+          body: |
+            **Download `BreederLab-Setup-${{ steps.ver.outputs.version }}.exe` below and double-click it.**
+            No Python or administrator rights needed. Windows 10/11 (64-bit).
+            Windows may show "Windows protected your PC" because the installer is not code-signed:
+            click **More info -> Run anyway**.
+            This build passed the test suite and a self-test of the installed program on Windows
+            (log attached).

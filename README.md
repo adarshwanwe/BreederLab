@@ -9,7 +9,23 @@ residual diagnostics; interactive plots; Excel and PDF reports.
 **Not yet implemented:** genetic parameters (GCV, PCV, h², GA), association
 and path analysis, alpha lattice, PCA.
 
-## Install and run
+## Windows app (no Python needed)
+
+1. Open the repository's **Releases** page on GitHub and download `BreederLab-Setup-<version>.exe`.
+2. Double-click it. If Windows shows "Windows protected your PC", click **More info → Run anyway**
+   (the installer is not code-signed). No administrator rights are needed.
+3. Start **BreederLab** from the Start Menu or the desktop icon. It opens in its own window.
+   "BreederLab (open in web browser)" in the Start Menu opens it in your browser instead.
+
+Everything runs on your PC. The program listens only on 127.0.0.1, so it is never
+reachable from the network, and no data leave the computer. Logs are kept in
+`%LOCALAPPDATA%\BreederLab\logs`. Uninstall via Windows Settings → Apps.
+
+Every installer is built on GitHub's Windows machines by `.github/workflows/windows-build.yml`.
+Before it is released, the workflow runs the test suite, a self-test of the packaged program, and a
+silent install with a self-test of the installed copy (`BreederLab.exe --selftest log.txt`).
+
+## Run from source (developers)
 
 ```bash
 cd breederlab
@@ -69,7 +85,9 @@ breederlab/
   services/                the only layer the app calls; arranges engine output
   visualization/           Plotly figures built from results (no statistics)
   reporting/               Excel, PDF, methods text, static figures
-docs/statistical_methods.md
+desktop/launcher.py        Windows app entry point (local server + native window, --selftest)
+packaging/                 PyInstaller spec, Inno Setup installer script, icon
+docs/statistical_methods.md, docs/AUDIT.md
 tests/                     unit, golden (vs R), property, simulation, app (AppTest)
 ```
 
