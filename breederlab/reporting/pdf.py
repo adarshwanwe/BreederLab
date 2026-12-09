@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import asdict
+from xml.sax.saxutils import escape as _xml_escape
 from pathlib import Path
 
 import matplotlib
@@ -64,6 +65,20 @@ S = {
 WIDTH = A4[0] - 36 * mm
 
 
+def esc(text) -> str:
+    """Escape text for ReportLab Paragraph mini-markup (audit D10).
+
+    Every user-derived string (labels, trait and project names, file names, flag
+    messages) goes through this, so '<b>', '&' or '<1>' print literally instead of
+    crashing the build or injecting markup.
+    """
+    return _xml_escape(str(text))
+
+
+def P(text, style="body") -> Paragraph:
+    return Paragraph(esc(text), S[style])
+
+
 def _fmt(v, col=""):
     if v is None or (isinstance(v, float) and not np.isfinite(v)):
         return ""
@@ -77,9 +92,9 @@ def _fmt(v, col=""):
 
 def _table(df: pd.DataFrame, col_widths=None, max_rows=None) -> Table:
     df = df if max_rows is None else df.head(max_rows)
-    data = [[Paragraph(str(c), S["cellb"]) for c in df.columns]]
+    data = [[Paragraph(esc(c), S["cellb"]) for c in df.columns]]
     for rec in df.itertuples(index=False):
-        data.append([Paragraph(_indent(_fmt(v, str(c))), S["cell"]) for v, c in zip(rec, df.columns)])
+        data.append([Paragraph(_indent(esc(_fmt(v, str(c)))), S["cell"]) for v, c in zip(rec, df.columns)])
     if col_widths is None and len(df.columns) >= 4:
         first = 0.30 * WIDTH
         col_widths = [first] + [(WIDTH - first) / (len(df.columns) - 1)] * (len(df.columns) - 1)
@@ -110,21 +125,26 @@ def _anova_df(tab) -> pd.DataFrame:
 
 
 def _bullets(lines):
-    return [Paragraph(f"• {ln}", S["body"]) for ln in lines]
+    return [Paragraph("• " + esc(ln), S["body"]) for ln in lines]
 
 
 def interpretation(ctx: ReportContext, trait: str) -> list[str]:
     tr = ctx.result[trait]
     alpha = ctx.result.provenance.spec.get("alpha", 0.05)
     out = []
-    tab = tr.anova[0]
-    for r in tab.rows:
-        if r.f is None or r.source.strip().startswith(("Test and", "Total", "Error")):
-            continue
+    # Only tests of adjusted effects (audit D3). A row "ignoring" other terms still
+    # contains their effects, so it is not a test of that factor; for blocks the
+    # valid test is the one eliminating treatments (second table when present).
+    rows = [r for tab in tr.anova for r in tab.rows]
+    for r in rows:
         name = r.source.strip()
+        if (r.f is None or "ignoring" in name or name.startswith(("Test and", "Total", "Error"))):
+            continue
         sig = "statistically significant" if r.p < alpha else "not statistically significant"
         out.append(f"{name}: {sig} at α = {alpha} (F({r.df}, {tr.error_df}) = {r.f:.3f}, "
                    f"{_p_text(r.p)}).")
+    if any(f.code in ("ZERO_ERROR_VARIANCE", "CONSTANT_TRAIT") for f in tr.flags):
+        out.append("No F-tests are reported: the error variance is zero up to rounding (see warnings).")
     out.append(f"Coefficient of variation: {tr.cv_percent:.2f}% (error df = {tr.error_df}).")
     vcs = tr.variance_components
     if vcs:
@@ -162,7 +182,7 @@ def build_pdf(ctx: ReportContext) -> bytes:
     m = METHODS[ctx.design]
     st = []
     st.append(Paragraph("BreederLab analysis report", S["title"]))
-    st.append(Paragraph(f"{ctx.project} · {m['title']}", S["body"]))
+    st.append(P(f"{ctx.project} · {m['title']}"))
     if ctx.is_example:
         st.append(Paragraph(svc.EXAMPLE_NOTE, S["warn"]))
     ident = pd.DataFrame([
@@ -184,7 +204,7 @@ def build_pdf(ctx: ReportContext) -> bytes:
 
     st.append(Paragraph("2. Methods", S["h1"]))
     st.append(Paragraph("Model", S["h2"]))
-    st.append(Paragraph(m["model"], S["body"]))
+    st.append(P(m["model"]))
     st.append(Paragraph("Fixed and random effects", S["h2"]))
     st += _bullets(m["effects"])
     st.append(Paragraph("Formulas", S["h2"]))
@@ -198,15 +218,15 @@ def build_pdf(ctx: ReportContext) -> bytes:
 
     for k, (t, tr) in enumerate(res.traits.items(), start=3):
         st.append(PageBreak())
-        st.append(Paragraph(f"{k}. {t}", S["h1"]))
+        st.append(P(f"{k}. {t}", "h1"))
         st.append(Paragraph(f"n = {tr.n_obs} plots · grand mean = {_fmt(tr.grand_mean)} · "
                             f"CV = {tr.cv_percent:.2f}% · error df = {tr.error_df} · "
                             f"MS error = {_fmt(tr.error_ms)}", S["small"]))
         st.append(Paragraph("Interpretation", S["h2"]))
         st += _bullets(interpretation(ctx, t))
         for tab in tr.anova:
-            st.append(KeepTogether([Paragraph(tab.title, S["h2"]), _table(_anova_df(tab)),
-                                    Paragraph(f"Sums of squares: {tab.ss_type}. {tab.note}", S["small"])]))
+            st.append(KeepTogether([P(tab.title, "h2"), _table(_anova_df(tab)),
+                                    P(f"Sums of squares: {tab.ss_type}. {tab.note}", "small")]))
         se = tr.standard_errors.drop(columns=[c for c in ("alpha",) if c in tr.standard_errors])
         st.append(KeepTogether([Paragraph(f"Standard errors and critical differences (α = "
                                           f"{tr.standard_errors['alpha'].iloc[0]})", S["h2"]), _table(se)]))
@@ -217,8 +237,8 @@ def build_pdf(ctx: ReportContext) -> bytes:
             st.append(Paragraph("Warnings", S["h2"]))
             st += _bullets([f"[{f.severity.value}] {f.code}: {f.message}" for f in tr.flags])
         st.append(Spacer(1, 6))
-        st.append(Image(io.BytesIO(ranking_png(tr)), width=WIDTH,
-                        height=WIDTH * _aspect(ranking_png(tr)), kind="proportional"))
+        rk = ranking_png(tr)
+        st.append(Image(io.BytesIO(rk), width=WIDTH, height=WIDTH * _aspect(rk), kind="proportional"))
         rp = residual_png(tr)
         st.append(Image(io.BytesIO(rp), width=WIDTH, height=WIDTH * _aspect(rp), kind="proportional"))
         mean_col = "adjusted_mean" if "adjusted_mean" in tr.means else "ls_mean"

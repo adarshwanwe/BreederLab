@@ -19,6 +19,8 @@ plt.rcParams.update({
     "xtick.color": TEXT2, "ytick.color": TEXT2, "axes.titlecolor": TEXT, "axes.titlesize": 9,
     "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6, "axes.spines.top": False,
     "axes.spines.right": False, "figure.dpi": 150,
+    # user labels containing '$' must print literally, not as (possibly invalid) TeX (D10)
+    "text.parse_math": False,
 })
 
 

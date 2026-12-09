@@ -154,10 +154,21 @@ class LeastSquaresFit:
         sigma2 = float(resid @ resid / df) if df > 0 else float("nan")
         return cls(X, y, beta, XtX_pinv, X_pinv, sigma2, df)
 
-    def is_estimable(self, L: np.ndarray, tol: float = 1e-8) -> bool:
+    def estimable(self, L: np.ndarray, tol: float = 1e-8) -> np.ndarray:
+        """Row-wise estimability of L (one boolean per row), checked in a single batch.
+
+        L b is estimable iff L = L X^+ X. Computing X^+ X once per row made large
+        augmented trials O(v p^3) (audit defect D12); here it is formed once.
+        """
         L = np.atleast_2d(L)
-        H = self.X_pinv @ self.X
-        return bool(np.max(np.abs(L - L @ H)) <= tol * max(1.0, np.max(np.abs(L))))
+        if not hasattr(self, "_H"):
+            self._H = self.X_pinv @ self.X
+        dev = np.max(np.abs(L - L @ self._H), axis=1)
+        scale = np.maximum(1.0, np.max(np.abs(L), axis=1))
+        return dev <= tol * scale
+
+    def is_estimable(self, L: np.ndarray, tol: float = 1e-8) -> bool:
+        return bool(np.all(self.estimable(L, tol)))
 
     def estimate(self, L: np.ndarray) -> np.ndarray:
         return np.atleast_2d(L) @ self.beta

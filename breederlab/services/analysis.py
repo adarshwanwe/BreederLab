@@ -97,6 +97,8 @@ def variance_components_table(result: DesignResult, trait: str) -> pd.DataFrame:
 def diagnostics_table(result: DesignResult, trait: str) -> pd.DataFrame:
     tr = result[trait]
     tests = []
+    if not tr.error_ms > 0:  # exact fit / constant trait: residual tests are meaningless (D1)
+        return pd.DataFrame(columns=["Test", "Statistic", "df", "p", "n", "Note"])
     tk = tr.extra.get("tukey_nonadditivity")
     if tk is not None:
         tests.append(tk)
@@ -139,3 +141,20 @@ def example_dataset(design: str, seed: int = 7) -> pd.DataFrame:
     df["plant_height"] = [60 + g[e] + b[bl] + rng.normal(0, np.sqrt(6))
                           for e, bl in zip(df["entry"], df["block"])]
     return df.round(2)
+
+
+_FORMULA_PREFIX = ("=", "+", "-", "@", "\t", "\r")
+
+
+def safe_csv(df: pd.DataFrame) -> str:
+    """CSV text safe to open in spreadsheet software (audit D9).
+
+    Text cells beginning with = + - @ tab or CR are prefixed with an apostrophe,
+    so spreadsheet programs show them as text and never evaluate them as formulas
+    (OWASP CSV-injection guidance). Numeric columns are untouched.
+    """
+    out = df.copy()
+    for c in out.columns:
+        if not pd.api.types.is_numeric_dtype(out[c]):
+            out[c] = out[c].map(lambda v: "'" + v if isinstance(v, str) and v.startswith(_FORMULA_PREFIX) else v)
+    return out.to_csv(index=False)

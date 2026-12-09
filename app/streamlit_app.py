@@ -6,6 +6,7 @@ Presentation only: every number shown comes from breederlab.services,
 which calls the tested statistical engine.
 """
 
+import html
 import sys
 from pathlib import Path
 
@@ -54,8 +55,9 @@ with st.sidebar:
 
     st.markdown(
         '<div class="bl-step">'
-        f"{mark(raw is not None)} <b>Data</b> {'· ' + raw.filename if raw is not None else ''}<br>"
-        f"{mark(spec_ok)} <b>Design</b> {'· ' + st.session_state.design.upper() if spec_ok else ''}<br>"
+        # user-controlled text is escaped before entering raw HTML (audit D11)
+        f"{mark(raw is not None)} <b>Data</b> {'· ' + html.escape(raw.filename) if raw is not None else ''}<br>"
+        f"{mark(spec_ok)} <b>Design</b> {'· ' + html.escape(st.session_state.design.upper()) if spec_ok else ''}<br>"
         f"{mark(current)} <b>Analysis</b> {'· out of date, re-run' if stale else ''}"
         "</div>", unsafe_allow_html=True)
     if st.session_state.is_example:

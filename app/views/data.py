@@ -67,7 +67,7 @@ m2.metric("Columns", df.shape[1])
 m3.metric("Missing cells", int(df.isna().sum().sum()))
 m4.metric("Invalid entries", len(t.invalid_cells[~t.invalid_cells["column"].isin(st.session_state.invalid_to_missing)])
           if len(t.invalid_cells) else 0)
-st.caption(f"File **{raw.filename}**{' · sheet ' + raw.sheet if raw.sheet else ''} · "
+st.caption(f"File **{ui.md(raw.filename)}**{' · sheet ' + ui.md(raw.sheet) if raw.sheet else ''} · "
            f"{raw.size_bytes:,} bytes · SHA-256 `{raw.sha256[:16]}…`")
 
 tab_prev, tab_cols, tab_issues, tab_log = st.tabs(["Preview", "Columns", "Data checks", "Change log"])

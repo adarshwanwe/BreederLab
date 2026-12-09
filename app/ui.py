@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import html
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -33,6 +36,15 @@ CSS = """
 """
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~$])")
+
+
+def md(text) -> str:
+    """Escape user-supplied text for Streamlit Markdown, so labels such as
+    '![x](http://...)' or '**' print literally (audit D11)."""
+    return _MD_SPECIAL.sub(r"\\\1", str(text))
+
+
 def inject_css() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
 
@@ -40,7 +52,7 @@ def inject_css() -> None:
 def page_header(title: str, subtitle: str = "") -> None:
     st.title(title)
     if subtitle:
-        st.markdown(f'<div class="bl-sub">{subtitle}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="bl-sub">{html.escape(subtitle)}</div>', unsafe_allow_html=True)
 
 
 def simulated_banner() -> None:
@@ -94,11 +106,11 @@ def flags(flag_list, empty_text: str = "No warnings.") -> None:
         st.success(empty_text, icon="✅")
         return
     for f in sorted(flag_list, key=lambda x: ["blocking", "warning", "info"].index(x.severity.value)):
-        where = f" ({f.trait})" if f.trait else ""
-        msg = f"**{f.code}**{where}: {f.message}"
+        where = f" ({md(f.trait)})" if f.trait else ""
+        msg = f"**{f.code}**{where}: {md(f.message)}"
         {Severity.BLOCKING: st.error, Severity.WARNING: st.warning, Severity.INFO: st.info}[f.severity](
             msg, icon=_ICON[f.severity])
 
 
 def formula(text: str) -> None:
-    st.markdown(f'<div class="bl-formula">{text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="bl-formula">{html.escape(text)}</div>', unsafe_allow_html=True)

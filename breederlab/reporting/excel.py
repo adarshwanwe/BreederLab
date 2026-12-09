@@ -28,6 +28,18 @@ NUM = "0.0000"
 P_FMT = '[<0.0001]"<0.0001";0.0000'
 
 
+def _text(ws, row: int, col: int, value):
+    """Write a cell; text is always stored as text (audit D8).
+
+    openpyxl turns any string starting with '=' into a formula, so a genotype label or
+    filename such as '=HYPERLINK(...)' or a DDE payload would become live in Excel.
+    """
+    cell = ws.cell(row, col, value)
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+    return cell
+
+
 def _sheet_name(prefix: str, name: str, used: set) -> str:
     base = re.sub(r"[\[\]\*\?/\\:]", "_", f"{prefix}{name}")[:31]
     out, i = base, 2
@@ -41,29 +53,29 @@ def _sheet_name(prefix: str, name: str, used: set) -> str:
 def _write_df(ws, df: pd.DataFrame, row: int, title: str | None = None, note: str | None = None,
               p_cols=("p", "p (genotypes)", "Pr(>F)")) -> int:
     if title:
-        ws.cell(row, 1, title).font = SUB
+        _text(ws, row, 1, title).font = SUB
         row += 1
     if note:
-        ws.cell(row, 1, note).font = NOTE
+        _text(ws, row, 1, note).font = NOTE
         row += 1
     for j, c in enumerate(df.columns, start=1):
-        cell = ws.cell(row, j, str(c))
+        cell = _text(ws, row, j, str(c))
         cell.font, cell.fill, cell.border = HEAD, HEAD_FILL, THIN
         cell.alignment = Alignment(wrap_text=True, vertical="center")
     for i, rec in enumerate(df.itertuples(index=False), start=row + 1):
         for j, v in enumerate(rec, start=1):
             if isinstance(v, (float, np.floating)):
                 v = None if not np.isfinite(v) else float(v)
-                cell = ws.cell(i, j, v)
+                cell = _text(ws, i, j, v)
                 cell.number_format = P_FMT if df.columns[j - 1] in p_cols else NUM
             elif isinstance(v, (np.integer,)):
-                ws.cell(i, j, int(v))
+                _text(ws, i, j, int(v))
             elif isinstance(v, (bool, np.bool_)):
-                ws.cell(i, j, bool(v))
+                _text(ws, i, j, bool(v))
             elif v is None or (not isinstance(v, (str, int)) and pd.isna(v)):
-                ws.cell(i, j, None)
+                _text(ws, i, j, None)
             else:
-                ws.cell(i, j, v if isinstance(v, (int, str)) else str(v))
+                _text(ws, i, j, v if isinstance(v, (int, str)) else str(v))
     return row + len(df) + 2
 
 
@@ -78,10 +90,10 @@ def _autowidth(ws, max_width=60):
 
 
 def _text_block(ws, row: int, title: str, lines: list[str]) -> int:
-    ws.cell(row, 1, title).font = SUB
+    _text(ws, row, 1, title).font = SUB
     row += 1
     for ln in lines:
-        c = ws.cell(row, 1, ln)
+        c = _text(ws, row, 1, ln)
         c.alignment = Alignment(wrap_text=True, vertical="top")
         row += 1
     return row + 1
@@ -95,10 +107,10 @@ def build_workbook(ctx: ReportContext) -> bytes:
     # Summary
     ws = wb.active
     ws.title = _sheet_name("", "Summary", used)
-    ws.cell(1, 1, f"BreederLab analysis: {ctx.project}").font = TITLE
+    _text(ws, 1, 1, f"BreederLab analysis: {ctx.project}").font = TITLE
     r = 2
     if ctx.is_example:
-        ws.cell(r, 1, svc.EXAMPLE_NOTE).font = WARN
+        _text(ws, r, 1, svc.EXAMPLE_NOTE).font = WARN
         r += 1
     info = [("Design", METHODS[ctx.design]["title"]), ("Model", res.model),
             ("Data file", ctx.source.get("filename", "")), ("Sheet", ctx.source.get("sheet") or ""),
@@ -106,8 +118,8 @@ def build_workbook(ctx: ReportContext) -> bytes:
             ("Analysed data SHA-256", res.provenance.data_sha256),
             ("Engine version", res.provenance.engine_version), ("Generated (UTC)", res.provenance.timestamp_utc)]
     for k, v in info:
-        ws.cell(r, 1, k).font = HEAD
-        ws.cell(r, 2, str(v))
+        _text(ws, r, 1, k).font = HEAD
+        _text(ws, r, 2, str(v))
         r += 1
     r += 1
     r = _write_df(ws, svc.trait_summary(res), r, "Trait summary",
@@ -118,8 +130,8 @@ def build_workbook(ctx: ReportContext) -> bytes:
     # per trait
     for t, tr in res.traits.items():
         ws = wb.create_sheet(_sheet_name("", t, used))
-        ws.cell(1, 1, f"{t}").font = TITLE
-        ws.cell(2, 1, f"n = {tr.n_obs}; grand mean = {tr.grand_mean:.4f}; CV% = {tr.cv_percent:.2f}; "
+        _text(ws, 1, 1, f"{t}").font = TITLE
+        _text(ws, 2, 1, f"n = {tr.n_obs}; grand mean = {tr.grand_mean:.4f}; CV% = {tr.cv_percent:.2f}; "
                       f"error df = {tr.error_df}; MS error = {tr.error_ms:.6g}").font = NOTE
         r = 4
         for tab in tr.anova:
@@ -142,7 +154,7 @@ def build_workbook(ctx: ReportContext) -> bytes:
     # Methods
     ws = wb.create_sheet(_sheet_name("", "Methods", used))
     m = METHODS[ctx.design]
-    ws.cell(1, 1, m["title"]).font = TITLE
+    _text(ws, 1, 1, m["title"]).font = TITLE
     r = _text_block(ws, 3, "Model", [m["model"]])
     r = _text_block(ws, r, "Fixed and random effects", m["effects"])
     r = _text_block(ws, r, "Formulas", m["formulas"])

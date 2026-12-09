@@ -76,8 +76,6 @@ Henderson (1953); Searle (1971) ch. 7.
 
 from __future__ import annotations
 
-from itertools import combinations
-
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field, model_validator
@@ -206,15 +204,6 @@ def _contrasts(codes: np.ndarray, mask: np.ndarray, n_levels: int) -> np.ndarray
     return full
 
 
-def _mean_se(V: np.ndarray, pairs: list[tuple[int, int]]) -> tuple[float, float, float, int]:
-    if not pairs:
-        return (float("nan"),) * 3 + (0,)
-    i, j = np.array(pairs).T
-    d = np.diag(V)
-    se = np.sqrt(d[i] + d[j] - 2 * V[i, j])
-    return float(se.mean()), float(se.min()), float(se.max()), len(pairs)
-
-
 def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
                    check_labels: set) -> TraitResult:
     d, flags = base.drop_missing_trait(df, trait)
@@ -257,10 +246,16 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
                           "Not all treatment effects are estimable after adjusting for blocks.",
                           trait))
     flags += base.low_df_flag(err_df, trait)
-    ss_e = d1.residual_ss(y)
+    # sums of squares at rounding-noise level are exactly zero (audit D1)
+    floor = base.rounding_floor(y)
+    ss_e, ss_tot = d1.residual_ss(y), d1.total_ss(y)
+    degenerate = base.degenerate_variation_flags(ss_e, ss_tot, floor, trait)
+    flags += degenerate
+    ss_e = 0.0 if ss_e <= floor else ss_e
+    ss_tot = 0.0 if ss_tot <= floor else ss_tot
     ms_e = ss_e / err_df
-    ss_tot = d1.total_ss(y)
-    s1, s2 = d1.ss(y), d2.ss(y)
+    s1 = np.where(d1.ss(y) <= floor, 0.0, d1.ss(y))
+    s2 = np.where(d2.ss(y) <= floor, 0.0, d2.ss(y))
     df1, df2 = d1.dfs, d2.dfs
     f = lambda name, dfx, ss: base.f_row(name, dfx, ss, ms_e, err_df)  # noqa: E731
 
@@ -319,9 +314,7 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
             s2g_raw, ms_e, s2g_raw + ms_e, "plot (single observation) - test entries", k_raw,
             table2.rows[2].source,
             "Unadjusted convention (tests ignoring blocks). Biased upward when block effects exist."))
-        if s2g < 0:
-            flags.append(Flag("NEGATIVE_SIGMA2_G", Severity.WARNING,
-                              f"Estimated sigma2_g (tests, adjusted) = {s2g:.6g} < 0.", trait))
+        flags += base.variance_component_flags(vcs, trait, degenerate)
     else:
         flags.append(Flag("SINGLE_TEST", Severity.INFO,
                           "Only one test entry: test variance cannot be estimated.", trait))
@@ -331,8 +324,8 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
     fit = LeastSquaresFit.fit(X, y)
     L = np.hstack([np.ones((v, 1)), np.full((v, b), 1.0 / b), np.eye(v)])
     est = fit.estimate(L).ravel()
-    V = fit.variance(L, ms_e)
-    estimable = np.array([fit.is_estimable(L[i]) for i in range(v)])
+    V = fit.variance(L, ms_e if ms_e > 0 else np.nan)
+    estimable = fit.estimable(L)
     first_block = d.groupby(spec.entry)[spec.block].first().reindex(elev)
     raw = d.groupby(spec.entry)[trait].agg(["mean", "count"]).reindex(elev)
     means = pd.DataFrame({
@@ -349,23 +342,37 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
     Lb = np.hstack([np.zeros((b, 1)), np.eye(b) - 1.0 / b, np.zeros((b, v))])
     block_eff = pd.DataFrame({"block": blev, "effect": fit.estimate(Lb).ravel()})
 
-    # ---- four comparison types, from LS covariance
-    tb = {i: first_block[elev[i]] for i in range(c, v)}
-    test_idx = [i for i in range(c, v) if estimable[i]]
-    check_idx = [i for i in range(c) if estimable[i]]
-    same, diff = [], []
-    for i, j in combinations(test_idx, 2):
-        (same if tb[i] == tb[j] else diff).append((i, j))
-    groups = {
-        "two checks": list(combinations(check_idx, 2)),
-        "two tests, same block": same,
-        "two tests, different blocks": diff,
-        "test vs check": [(i, j) for i in test_idx for j in check_idx],
+    # ---- comparison types, from LS covariance (vectorised; audit D4/D12)
+    # Unreplicated tests are classified by their block. A test occurring more than once has no
+    # single block, so every pair involving one is reported in its own class.
+    n_rep = raw["count"].to_numpy()
+    est_idx = np.flatnonzero(estimable)
+    dV = np.diag(V)[est_idx]
+    Vs = V[np.ix_(est_idx, est_idx)]
+    S = np.sqrt(np.clip(dV[:, None] + dV[None, :] - 2 * Vs, 0, None))
+    upper = np.triu(np.ones_like(S, dtype=bool), 1)
+    is_check_e = est_idx < c
+    is_rep_e = (~is_check_e) & (n_rep[est_idx] > 1)
+    is_utest_e = (~is_check_e) & ~is_rep_e
+    blk_e = np.array([str(first_block[elev[i]]) for i in est_idx], dtype=object)
+    same_blk = blk_e[:, None] == blk_e[None, :]
+    both = lambda a, b_: (a[:, None] & b_[None, :]) | (b_[:, None] & a[None, :])  # noqa: E731
+    masks = {
+        "two checks": both(is_check_e, is_check_e),
+        "two tests, same block": both(is_utest_e, is_utest_e) & same_blk,
+        "two tests, different blocks": both(is_utest_e, is_utest_e) & ~same_blk,
+        "test vs check": both(is_utest_e, is_check_e),
     }
+    if is_rep_e.any():
+        masks["pairs involving replicated tests"] = is_rep_e[:, None] | is_rep_e[None, :]
     rows = []
-    for name, pairs in groups.items():
-        mean, lo, hi, npairs = _mean_se(V, pairs)
-        rows.append({"comparison": name, "se_d": mean, "se_d_min": lo, "se_d_max": hi,
+    for name, mask in masks.items():
+        vals = S[upper & mask] if ms_e > 0 else np.array([np.nan] * int((upper & mask).sum()))
+        npairs = int((upper & mask).sum())
+        mean = float(vals.mean()) if npairs else float("nan")
+        rows.append({"comparison": name, "se_d": mean,
+                     "se_d_min": float(vals.min()) if npairs else float("nan"),
+                     "se_d_max": float(vals.max()) if npairs else float("nan"),
                      "n_pairs": npairs, "cd": base.critical_difference(mean, err_df, spec.alpha),
                      "alpha": spec.alpha})
     se_tab = pd.DataFrame(rows)
@@ -377,12 +384,15 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
 
     gm = float(y.mean())
     cv = 100 * np.sqrt(ms_e) / gm if gm > 0 else float("nan")
+    if not gm > 0:
+        flags.append(Flag("CV_UNDEFINED", Severity.INFO, "CV% undefined (grand mean <= 0).", trait))
     return TraitResult(
         trait=trait, n_obs=n, grand_mean=gm, anova=(table1, table2), means=means,
         standard_errors=se_tab, variance_components=tuple(vcs), cv_percent=float(cv),
         error_df=err_df, error_ms=float(ms_e), flags=tuple(flags),
         extra={"block_effects": block_eff,
-               "tukey_nonadditivity": tukey_nonadditivity(y, [("Block", B), ("Treatment", T)], fit.X @ fit.beta),
+               "tukey_nonadditivity": None if degenerate else
+               tukey_nonadditivity(y, [("Block", B), ("Treatment", T)], fit.X @ fit.beta),
                "residuals": base.residual_frame(
                    fit, d.index, ms_e,
                    {"entry": d[spec.entry].to_numpy(), "block": d[spec.block].to_numpy(),
@@ -394,6 +404,8 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
 def analyse_augmented_rcbd(data: pd.DataFrame, spec: AugmentedRCBDSpec) -> DesignResult:
     """Analyse one or more traits from an augmented RCBD. `data` is not modified."""
     cols = [spec.entry, spec.block, *spec.traits] + ([spec.entry_type] if spec.entry_type else [])
+    base.require_distinct({"entry": spec.entry, "block": spec.block, "entry_type": spec.entry_type},
+                          spec.traits)
     base.require_columns(data, cols)
     base.check_numeric(data, spec.traits)
     base.factor_missing(data, [c for c in cols if c not in spec.traits])

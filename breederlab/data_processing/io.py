@@ -15,6 +15,7 @@ can always be reproduced.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 from dataclasses import dataclass, field
@@ -59,8 +60,8 @@ def read_table(content: bytes, filename: str, sheet: str | None = None) -> RawTa
             sheet = sheet if sheet is not None else list_sheets(content)[0]
             df = pd.read_excel(buf, sheet_name=sheet, dtype=str, keep_default_na=False, header=None)
         elif name.endswith((".csv", ".txt", ".tsv")):
-            df = pd.read_csv(buf, dtype=str, keep_default_na=False, sep=None, engine="python",
-                             encoding="utf-8-sig", header=None)
+            df = pd.read_csv(buf, dtype=str, keep_default_na=False, sep=_sniff_delimiter(content),
+                             engine="python", encoding="utf-8-sig", header=None)
             sheet = None
         else:
             raise SpecificationError(f"Unsupported file type: {filename} (use CSV or Excel).")
@@ -82,6 +83,15 @@ def read_table(content: bytes, filename: str, sheet: str | None = None) -> RawTa
     return RawTable(df, filename, sheet, hashlib.sha256(content).hexdigest(), len(content))
 
 
+def _sniff_delimiter(content: bytes) -> str:
+    """Delimiter among , ; tab | (audit D7: free sniffing mis-split single-column files)."""
+    sample = content[:64_000].decode("utf-8-sig", errors="replace")
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except csv.Error:
+        return ","
+
+
 def _parse_number(s: pd.Series) -> pd.Series:
     return pd.to_numeric(s, errors="coerce")
 
@@ -101,8 +111,9 @@ def infer_types(raw: RawTable, missing_codes=DEFAULT_MISSING_CODES,
             out[col] = s
             continue
         parsed = _parse_number(s)
-        bad = s.notna() & parsed.isna()
-        n_ok = int((s.notna() & parsed.notna()).sum())
+        # "inf", "-Infinity" etc. parse as numbers but are not observations (audit D6)
+        bad = s.notna() & (parsed.isna() | ~np.isfinite(parsed.astype(float)))
+        n_ok = int((s.notna() & ~bad).sum())
         if n_ok and not bad.any():
             out[col] = parsed.astype(float)
             numeric.append(col)
@@ -124,7 +135,8 @@ def numeric_with_invalid_as_missing(typed: TypedTable, columns: list[str]) -> pd
     """
     df = typed.data.copy()
     for c in columns:
-        df[c] = _parse_number(df[c]).astype(float)
+        v = _parse_number(df[c]).astype(float)
+        df[c] = v.where(np.isfinite(v))
     return df
 
 

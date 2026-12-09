@@ -89,7 +89,7 @@ with right:
     traits = st.multiselect("Traits to analyse", numeric, default=[t for t in roles.get("traits", []) if t in numeric]
                             or numeric)
     if nonnum:
-        st.caption("Not numeric, so not offered as traits: " + ", ".join(nonnum) +
+        st.caption("Not numeric, so not offered as traits: " + ", ".join(ui.md(c) for c in nonnum) +
                    ". See Data → Data checks if these should be numeric.")
     alpha = st.select_slider("Significance level α (tests and critical differences)", [0.01, 0.05, 0.10],
                              value=roles.get("alpha", 0.05))

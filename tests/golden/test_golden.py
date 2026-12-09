@@ -129,12 +129,13 @@ def test_augmented_against_r(name):
 
 @pytest.mark.skipif(shutil.which("Rscript") is None, reason="R not installed")
 def test_r_fixtures_reproducible(tmp_path):
-    """Re-run the R script and confirm the committed fixtures are what R produces."""
-    before = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
-    subprocess.run(["Rscript", "tests/r_reference/reference.R"], cwd=ROOT, check=True,
+    """Re-run the R script into a temporary directory and compare with the committed
+    fixtures. The committed files are never rewritten by the test suite (audit D13)."""
+    subprocess.run(["Rscript", "tests/r_reference/reference.R", str(tmp_path)], cwd=ROOT, check=True,
                    capture_output=True)
-    after = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
-    assert before == after
+    committed = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
+    fresh = {p.name: json.loads(p.read_text()) for p in tmp_path.glob("*.json")}
+    assert fresh == committed
 
 
 # ------------------------------------------------------------ Diagnostics
