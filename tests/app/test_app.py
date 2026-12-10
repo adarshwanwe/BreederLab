@@ -45,7 +45,7 @@ def test_landing_page_renders():
     assert any("No data loaded" in i.value for i in at.info)
 
 
-@pytest.mark.parametrize("design", ["rcbd", "augmented"])
+@pytest.mark.parametrize("design", ["rcbd", "augmented", "alpha"])
 def test_full_workflow(design):
     at = _run_analysis(_load_example(_fresh(), design))
     res = at.session_state["result"]
@@ -61,8 +61,17 @@ def test_full_workflow(design):
     assert summary["MS error"].iloc[0] == pytest.approx(res[trait].error_ms)
     assert any("SIMULATED example data" in m.value for m in at.markdown)  # banner present
 
-    at.switch_page("views/plots.py").run()
-    assert not at.exception, at.exception
+    for page in ("views/genetics.py", "views/association.py", "views/multivariate.py", "views/plots.py"):
+        at.switch_page(page).run()
+        assert not at.exception, (page, at.exception)
+    # genetic parameters page shows the engine's numbers
+    at.switch_page("views/genetics.py").run()
+    gp_tab = at.dataframe[0].value
+    from breederlab.services import analysis as svc
+
+    expected, _, _ = svc.genetic_parameters(res)
+    assert list(gp_tab["Trait"]) == list(expected["Trait"])
+    assert gp_tab["h² (broad sense)"].to_numpy() == pytest.approx(expected["h² (broad sense)"].to_numpy())
 
     at.switch_page("views/reports.py").run()
     assert not at.exception, at.exception
@@ -103,3 +112,14 @@ def test_upload_with_invalid_entries_requires_explicit_conversion(tmp_path):
     _run_analysis(at)
     res = at.session_state["result"]
     assert res["yield"].n_obs == 14 and any(f.code == "MISSING_TRAIT_VALUES" for f in res["yield"].flags)
+
+
+def test_report_uses_choices_made_on_analysis_pages():
+    at = _run_analysis(_load_example(_fresh(), "alpha"))
+    at.switch_page("views/multivariate.py").run()
+    next(s for s in at.slider if s.label == "Ward clusters").set_value(3).run()
+    assert not at.exception, at.exception
+    at.switch_page("views/reports.py").run()  # the widget key is gone after leaving the page ...
+    assert not at.exception, at.exception
+    assert at.session_state["report_choices"]["ward_k"] == 3  # ... but the report still sees the choice
+    assert not any("Not in report" in c.value for c in at.caption)

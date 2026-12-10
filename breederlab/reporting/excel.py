@@ -14,7 +14,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from breederlab.reporting.context import ReportContext
-from breederlab.reporting.methods_text import DATA_HANDLING_TEXT, DIAGNOSTICS_TEXT, METHODS
+from breederlab.reporting.methods_text import (ASSOCIATION_TEXT, DATA_HANDLING_TEXT, DIAGNOSTICS_TEXT,
+                                               GENETIC_PARAMETERS_TEXT, METHODS, MULTIVARIATE_TEXT)
 from breederlab.services import analysis as svc
 
 HEAD_FILL = PatternFill("solid", fgColor="EEF2F7")
@@ -99,6 +100,79 @@ def _text_block(ws, row: int, title: str, lines: list[str]) -> int:
     return row + 1
 
 
+def _mat(df: pd.DataFrame, first: str = "Trait") -> pd.DataFrame:
+    return df.reset_index().rename(columns={"index": first})
+
+
+def _extras_sheets(wb, used, ex: dict) -> None:
+    if not ex:
+        return
+    if "gp" in ex:
+        ws = wb.create_sheet(_sheet_name("", "Genetic parameters", used))
+        _text(ws, 1, 1, "Genetic parameters").font = TITLE
+        _text(ws, 2, 1, f"Variance components: {ex['gp']['vc']}; selection intensity k = {ex['gp']['k']:.4f}").font = NOTE
+        r = _write_df(ws, ex["gp"]["table"], 4)
+        if ex["gp"]["flags"]:
+            _write_df(ws, pd.DataFrame([{"severity": f.severity.value, "code": f.code, "trait": f.trait,
+                                         "message": f.message} for f in ex["gp"]["flags"]]), r, "Warnings")
+        _autowidth(ws)
+    if "corr" in ex:
+        c, cov = ex["corr"], ex["cov"]
+        ws = wb.create_sheet(_sheet_name("", "Correlations", used))
+        _text(ws, 1, 1, "Correlation coefficients").font = TITLE
+        _text(ws, 2, 1, f"Analysis of covariance on {cov.n_plots} plots ({cov.basis}); df genotypes {cov.df_g}, "
+                        f"error {cov.df_e}; k = {cov.k:.6g}").font = NOTE
+        r = 4
+        for title, M in (("Genotypic correlations (r_g)", c.rg), ("Phenotypic correlations (r_p)", c.rp),
+                         ("p-values of r_p (t-test, n_g − 2 df)", c.rp_p), ("Environmental correlations (r_e)", c.re),
+                         ("Correlations of adjusted means", c.means_r), ("p-values, adjusted means", c.means_p),
+                         ("Genotypic variance–covariance matrix", pd.DataFrame(cov.Sg, index=c.traits, columns=c.traits)),
+                         ("Error variance–covariance matrix", pd.DataFrame(cov.Se, index=c.traits, columns=c.traits))):
+            r = _write_df(ws, _mat(M), r, title)
+        _autowidth(ws)
+    if "path" in ex:
+        pr = ex["path"]
+        ws = wb.create_sheet(_sheet_name("", "Path analysis", used))
+        _text(ws, 1, 1, f"Path analysis: {pr.matrix} correlations, dependent = {pr.dependent}").font = TITLE
+        if pr.computed:
+            r = _write_df(ws, _mat(pr.effects), 3, "Direct (diagonal) and indirect effects",
+                          "Row = trait; column = via which trait; last column = total (correlation with the dependent)")
+            _write_df(ws, pd.DataFrame({"Item": ["Residual effect", "R²", "Condition number"] + [f"VIF {t}" for t in pr.vif.index],
+                                        "Value": [pr.residual, pr.r_squared, pr.condition_number] + list(pr.vif)}), r)
+        else:
+            _text(ws, 3, 1, "; ".join(f.message for f in pr.flags)).font = WARN
+        _autowidth(ws)
+    if "mv" in ex:
+        mv = ex["mv"]
+        ws = wb.create_sheet(_sheet_name("", "PCA", used))
+        _text(ws, 1, 1, "Principal component analysis of adjusted means").font = TITLE
+        r = _write_df(ws, mv["pca"].summary(), 3, "Eigenvalues")
+        r = _write_df(ws, _mat(mv["pca"].loadings), r, "Loadings (eigenvectors)")
+        _write_df(ws, _mat(mv["pca"].scores, "Genotype"), r, "Scores")
+        _autowidth(ws)
+        ws = wb.create_sheet(_sheet_name("", "Clusters", used))
+        _text(ws, 1, 1, "Genetic divergence and clustering").font = TITLE
+        r = 3
+        for key, title in (("tocher", "Tocher (Mahalanobis D²)"), ("ward", "Ward")):
+            if key not in mv:
+                continue
+            cr = mv[key]
+            extra_note = f"θ = {mv['tocher_theta']:.6g}" if key == "tocher" else f"distance: {cr.distance}"
+            r = _write_df(ws, pd.DataFrame({"Genotype": cr.membership.index.astype(str),
+                                            "Cluster": cr.membership.to_numpy()}), r, f"{title}: membership", extra_note)
+            r = _write_df(ws, _mat(cr.intra_inter, ""), r, f"{title}: intra- (diagonal) and inter-cluster distances")
+            r = _write_df(ws, _mat(cr.cluster_means, "Cluster"), r, f"{title}: cluster means")
+        if "contribution" in mv:
+            _write_df(ws, mv["contribution"], r, "Contribution of traits to divergence (Singh 1981)")
+        _autowidth(ws)
+        if "D2" in mv:
+            ws = wb.create_sheet(_sheet_name("", "D2 matrix", used))
+            _write_df(ws, _mat(mv["D2"], "Genotype"), 1)
+    if ex.get("notes"):
+        ws = wb.create_sheet(_sheet_name("", "Not computed", used))
+        _text_block(ws, 1, "Analyses not computed", ex["notes"])
+
+
 def build_workbook(ctx: ReportContext) -> bytes:
     res = ctx.result
     wb = Workbook()
@@ -151,6 +225,8 @@ def build_workbook(ctx: ReportContext) -> bytes:
         if "block_effects" in tr.extra:
             _write_df(wm, tr.extra["block_effects"], 1 + len(tr.means) + 3, "Block effects (sum to zero)")
 
+    _extras_sheets(wb, used, ctx.extras)
+
     # Methods
     ws = wb.create_sheet(_sheet_name("", "Methods", used))
     m = METHODS[ctx.design]
@@ -159,6 +235,9 @@ def build_workbook(ctx: ReportContext) -> bytes:
     r = _text_block(ws, r, "Fixed and random effects", m["effects"])
     r = _text_block(ws, r, "Formulas", m["formulas"])
     r = _text_block(ws, r, "Assumptions", m["assumptions"])
+    r = _text_block(ws, r, "Genetic parameters", GENETIC_PARAMETERS_TEXT)
+    r = _text_block(ws, r, "Association", ASSOCIATION_TEXT)
+    r = _text_block(ws, r, "Multivariate", MULTIVARIATE_TEXT)
     r = _text_block(ws, r, "Diagnostics", DIAGNOSTICS_TEXT)
     r = _text_block(ws, r, "Data handling", DATA_HANDLING_TEXT)
     _text_block(ws, r, "References", m["references"])

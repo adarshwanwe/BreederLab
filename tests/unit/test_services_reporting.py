@@ -115,3 +115,39 @@ def test_interpretation_is_conditional_on_alpha(run):
     expect = "not statistically significant" if row.p >= 0.05 else "statistically significant"
     assert any(expect in ln for ln in lines)
     assert not any("prove" in ln.lower() for ln in lines)
+
+
+def test_pdf_formatter_only_treats_p_columns_as_p_values():
+    from breederlab.reporting.pdf import _fmt
+
+    assert _fmt(0.00001, "p") == "<0.0001"
+    assert _fmt(0.00001, "p (genotypes)") == "<0.0001"
+    assert _fmt(0.00001, "PC2") != "<0.0001"  # PCA loadings are not p-values
+    assert _fmt(0.5, "PC1") == "0.5"
+
+
+@pytest.mark.parametrize("design", ["alpha", "augmented", "rcbd"])
+def test_reports_include_multitrait_sections(design):
+    df = svc.example_dataset(design)
+    traits = {"rcbd": ["grain_yield", "plant_height", "days_to_flowering"],
+              "augmented": ["seed_yield_per_plant", "plant_height"],
+              "alpha": ["seed_yield", "plant_height", "pods_per_plant"]}[design]
+    roles = {"rcbd": dict(genotype="genotype", block="block"),
+             "augmented": dict(entry="entry", block="block", entry_type="type"),
+             "alpha": dict(genotype="genotype", replication="rep", block="block")}[design]
+    spec = svc.build_spec(design, traits=traits, **roles)
+    res = svc.run_analysis(df, design, spec)
+    ex = svc.report_extras(res, df, design, spec)
+    ctx = ReportContext("p", design, res, df, is_example=True, extras=ex)
+    wb = openpyxl.load_workbook(io.BytesIO(build_workbook(ctx)))
+    assert {"Genetic parameters", "Correlations", "Path analysis", "PCA", "Clusters"} <= set(wb.sheetnames)
+    text = " ".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(build_pdf(ctx))).pages)
+    for needle in ("Genetic parameters", "Correlations", "Path coefficient analysis", "Principal component",
+                   "Genetic divergence"):
+        assert needle in text, needle
+    # the workbook's GP numbers are the service's numbers
+    ws = wb["Genetic parameters"]
+    hdr = [c.value for c in ws[4]]
+    col = hdr.index("h² (broad sense)") + 1
+    vals = [ws.cell(r, col).value for r in range(5, 5 + len(traits))]
+    assert vals == pytest.approx(list(ex["gp"]["table"]["h² (broad sense)"]))

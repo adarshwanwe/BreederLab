@@ -1,13 +1,17 @@
-# BreederLab (v0.2.1)
+# BreederLab (v0.3.0)
 
 A locally run dashboard and statistical engine for analysing plant breeding
 field trials.
 
 **Implemented:** data upload and validation; RCBD; augmented RCBD (Federer);
-residual diagnostics; interactive plots; Excel and PDF reports.
+alpha lattice (intra-block ANOVA and REML; reproduces the AdarshAlphaLattice
+R package); residual diagnostics; genetic parameters (GCV, PCV, ECV, h², GA,
+GAM); genotypic, phenotypic and environmental correlations; path analysis;
+PCA; Mahalanobis D² with Tocher and Ward clustering; interactive plots;
+Excel and PDF reports covering all of the above.
 
-**Not yet implemented:** genetic parameters (GCV, PCV, h², GA), association
-and path analysis, alpha lattice, PCA.
+**Scope limits:** single location, single season. Multi-environment (G×E,
+stability) analysis is not implemented.
 
 ## Windows app (no Python needed)
 
@@ -53,18 +57,26 @@ and Plotly 7.2. The target is Python 3.11 or later.
    in every report. The Data checks tab lists missing values, duplicates,
    non-numeric entries and possible outliers. Nothing is changed unless you
    explicitly convert invalid entries to missing, and that change is logged.
-2. **Design & analysis.** Choose RCBD or augmented RCBD, map the genotype
-   (or entry), block and check columns, pick traits and α, review the
-   layout check, then run.
+2. **Design & analysis.** Choose RCBD, augmented RCBD or alpha lattice, map
+   the genotype (or entry), replication, block and check columns, pick traits
+   and α, review the layout check, then run.
 3. **Results.** A summary across traits; for each trait: ANOVA tables,
    adjusted means, SE(d)/CD, variance components (with method and basis),
    diagnostics and warnings.
 4. **Plots.** Ranking of adjusted means ± SE (checks highlighted),
    distributions, values by block, block effects, residual plots and
    variance components.
-5. **Reports.** An Excel workbook (numeric values, sortable means, methods,
+5. **Genetic parameters.** GCV, PCV, ECV, h², GA and GAM with their
+   classes; choose the variance-component method and selection intensity.
+6. **Association.** r_g, r_p (with t-tests), r_e, correlations of adjusted
+   means, and path analysis (direct and indirect effects, residual, VIF).
+7. **Multivariate.** PCA (scree, biplot, loadings), D² with Tocher clusters
+   and trait contributions, Ward clustering with a dendrogram.
+8. **Reports.** An Excel workbook (numeric values, sortable means, methods,
    provenance, change log) and a PDF report (methods, per-trait
-   interpretation and tables, figures, appendix).
+   interpretation and tables, figures, appendix). Both include the genetic
+   parameter, association and multivariate results, using the choices made
+   on those pages.
 
 If you change the data or settings after a run, the results are marked as
 out of date, and exports are blocked until you re-run.
@@ -76,12 +88,16 @@ app/                       presentation only (Streamlit)
   streamlit_app.py         entry point, navigation, sidebar status
   state.py                 session state; the analysis dataset is always rebuilt
                            from the untouched upload plus logged changes
-  ui.py, views/*.py        pages: Data, Design & analysis, Results, Plots, Reports, Methods
+  ui.py, views/*.py        pages: Data, Design & analysis, Results, Genetic parameters,
+                           Association, Multivariate, Plots, Reports, Methods
 breederlab/
   core/                    result types, warnings, provenance, exceptions
   data_processing/         reading files without silent conversion, validation, change log
-  experimental_designs/    rcbd.py, augmented_rcbd.py
-  statistical_analysis/    least-squares engine, diagnostics
+  experimental_designs/    rcbd.py, augmented_rcbd.py, alpha_lattice.py
+  statistical_analysis/    least-squares engine, REML, diagnostics
+  genetic_parameters/      GCV, PCV, h², GA, selection intensity
+  association/             analysis of covariance, correlations, path analysis
+  multivariate/            PCA, Mahalanobis D², Tocher, Ward
   services/                the only layer the app calls; arranges engine output
   visualization/           Plotly figures built from results (no statistics)
   reporting/               Excel, PDF, methods text, static figures
@@ -103,6 +119,7 @@ openpyxl, services, visualization or reporting.
 | `tests/golden` | Independent R 4.3.3 (`lm`/`anova`, `emmeans`, `lme4`, `car`): ANOVA, LS means, every pairwise SE, Tukey non-additivity, studentized residuals, Shapiro–Wilk, Brown–Forsythe |
 | `tests/property` | Hypothesis-generated datasets: SS partitions, invariance to affine transforms, row order and relabelling |
 | `tests/simulation` | Monte Carlo: unbiased variance components, nominal F-test size |
+| `tests/golden/test_adarsh_alpha_lattice.py` | In CI (`validate-adarsh.yml`): the AdarshAlphaLattice R package is installed and run on three datasets; BreederLab must reproduce its ANOVA, adjusted means, SE(m)/SE(d)/CD, CV and GCV/PCV/h²/GA/GAM |
 | `tests/app` | Headless end-to-end runs of the dashboard; displayed numbers equal the engine's |
 
 To regenerate the R reference values (requires R with jsonlite, emmeans, lme4 and car):

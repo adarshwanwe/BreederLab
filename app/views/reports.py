@@ -24,12 +24,29 @@ if st.session_state.is_example:
     ui.simulated_banner()
 
 st.text_input("Prepared by (optional, printed in the PDF)", key="author")
+from breederlab.services import analysis as svc  # noqa: E402
+
+ss = st.session_state
+include_extra = st.toggle("Include genetic parameters, correlations, path analysis, PCA and clustering",
+                          value=True, help="Uses the choices made on those pages (or their defaults).")
+extras: dict = {}
+if include_extra:
+    with st.spinner("Computing genetic parameters and multi-trait analyses…"):
+        traits = list(state.choice("mv_traits") or res.traits)
+        extras = state.cached_report_extras(
+            ss.result_key, tuple(traits), float(state.choice("gp_k", svc.gpmod.DEFAULT_K)), state.choice("gp_vc"),
+            state.choice("path_dep"), tuple(state.choice("path_preds") or ()), state.choice("path_matrix", "genotypic"),
+            int(state.choice("ward_k", 4)), state.choice("ward_dist", "standardised Euclidean"), bool(state.choice("mv_scale", True)),
+            _df=state.analysis_data(), design=ss.design, spec_json=state.current_spec_json(), _result=res)
+    for note in extras.get("notes", []):
+        st.caption(f"Not in report: {note}")
 ctx = ReportContext(
     project=st.session_state.project_name, design=st.session_state.design, result=res,
     data=state.analysis_data(), source=state.source_info(),
     transform_log=st.session_state.transform_log.as_records(),
     validation_flags=st.session_state.get("validation_flags", []),
-    is_example=st.session_state.is_example, author=st.session_state.author)
+    is_example=st.session_state.is_example, author=st.session_state.author, extras=extras)
+report_key = f"{ss.result_key}|{include_extra}|{sorted((k, str(v)) for k, v in ss.get('report_choices', {}).items())}"
 stem = re.sub(r"[^A-Za-z0-9_-]+", "_", st.session_state.project_name).strip("_") or "breederlab"
 if st.session_state.is_example:
     stem += "_SIMULATED"
@@ -52,7 +69,7 @@ with c1:
                 "variance components, diagnostics\n- Sortable, filterable means for each trait\n"
                 "- Methods, settings, provenance, change log, analysed data")
     with st.spinner("Building workbook…"):
-        xls = _excel(st.session_state.result_key, ctx.project, ctx)
+        xls = _excel(report_key, ctx.project, ctx)
     st.download_button("Download Excel (.xlsx)", xls, f"{stem}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        type="primary", width="stretch")
@@ -65,7 +82,7 @@ with c2:
         st.session_state.pdf_ready = True
     if st.session_state.get("pdf_ready"):
         with st.spinner("Building PDF…"):
-            pdf = _pdf(st.session_state.result_key, ctx.project, ctx.author, ctx)
+            pdf = _pdf(report_key, ctx.project, ctx.author, ctx)
         st.download_button("Download PDF", pdf, f"{stem}.pdf", "application/pdf", type="primary",
                            width="stretch")
 

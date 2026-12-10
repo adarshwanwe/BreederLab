@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.2.1)
+# BreederLab — statistical methods (engine v0.3.0)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **RCBD**, and the **augmented RCBD**. Each
@@ -202,14 +202,76 @@ In all three, σ²p = σ²g + σ²ₑ (single-plot basis).
   interpretation uses Block (eliminating treatments/genotypes).
 * **Estimability** is checked for all LS means in one batch (X⁺X formed once).
 
-## 5. Not yet implemented
+## 5. Alpha lattice — `experimental_designs/alpha_lattice.py`, `statistical_analysis/reml.py`
 
-Genetic parameters (GCV, PCV, h², GA), association and path analysis,
-alpha lattice, diagnostics, multivariate methods, reporting and the UI.
+Resolvable incomplete-block design: r replications, each split into incomplete blocks;
+every genotype once per replication. Single location.
+
+* **Intra-block analysis** (Henderson Method III by sequential least squares): Rep → Block(Rep)
+  → Genotype (genotypes adjusted for blocks) and Rep → Genotype → Block(Rep). Exact EMS
+  coefficient k = ‖Q′Z‖²_F / df for σ²g.
+* **REML** (profile likelihood, dense; refuses n > 4000): genotypes fixed (BLUEs and their
+  covariance) and genotypes random (σ²g, BLUPs, PEV). Block variance on the boundary (0) is flagged.
+  Cullis H² = 1 − v̄_BLUP/(2σ²g); Piepho–Möhring H² = σ²g/(σ²g + v̄_BLUE/2). Efficiency
+  relative to RCBD = (2·MSE_RCBD/r) / v̄_BLUE, where v̄_BLUE is the mean variance of a BLUE difference.
+* **Default output = the AdarshAlphaLattice convention**, which follows agricolae
+  `PBIB.test(method = "REML")`: `lme(y ~ genotype, random = ~1 | rep/block)` (replications
+  random). Adjusted means = genotype fixed effects of that model; SE(d) = mean of all pairwise
+  SEs; CD = t(α/2; intra-block error df) × SE(d); Error MS = σ²e of that model; Genotype MS =
+  Wald F × σ²e. σ²g comes from `lmer(y ~ rep + (1|genotype) + (1|rep:block))`; H² = σ²g/(σ²g + σ²e);
+  GA = k·√σ²p·H². Agreement with the package is checked in CI to 1e-5 relative (BLUPs and σ²g
+  to the stopping tolerance of lme4's default optimiser, which the package uses; BreederLab
+  optimises further and reaches an equal or higher REML likelihood).
+* Alternatives offered: REML residual σ²e, entry-mean basis, and intra-block ANOVA (exact k).
+
+## 6. Genetic parameters — `genetic_parameters/variability.py`
+
+From the selected variance-component row (default: first listed for the design), using its
+σ²g, σ²e and σ²p, whose basis (single plot or entry mean) is stated in the table;
+GCV = 100√σ²g/x̄, PCV = 100√σ²p/x̄, ECV = 100√σ²e/x̄; h² = σ²g/σ²p; GA = k·√σ²p·h²;
+GAM = 100·GA/x̄. k = 2.06 by default (5%, Lush); for another proportion p, k = φ(z_p)/p; optionally
+the exact expected standardised mean of the best m of N normal order statistics (finite population).
+x̄ is the trial mean (augmented: mean of adjusted test means). Classes: GCV, PCV and GAM (%) low < 10,
+moderate 10–20, high > 20; h² low < 0.30, moderate 0.30–0.60, high > 0.60. Not computed when σ²p ≤ 0 or
+x̄ ≤ 0; a negative σ²g is reported as estimated and set to 0 only with a flag.
+
+## 7. Association — `association/`
+
+Multivariate analysis of covariance with the same model and term order as the univariate
+analysis (RCBD: Genotype after Block; augmented: Test after Block, Check, Test vs check; alpha:
+Genotype after Rep and Block(Rep)), on plots complete for all selected traits (listwise; flagged).
+Mean cross-product matrices M_G and M_E; Σg = (M_G − M_E)/k with the same exact k; Σp = Σg + Σe.
+r_g, r_p, r_e from these; |r_g| > 1 is flagged, not truncated; r_p tested by t on n_g − 2 df; no
+exact test for r_g. Correlations of adjusted means are also given.
+Path analysis (Dewey & Lu 1959): p = R_xx⁻¹ r_xy, indirect effects r_ij p_j, residual √(1 − R²).
+Refused when R_xx is not positive definite or R² > 1; flagged when the condition number > 30 or
+VIF > 10, or when a direct effect exceeds 1.
+
+## 8. Multivariate — `multivariate/`
+
+PCA of adjusted genotype means by SVD (standardised by default); signs fixed so the largest
+|loading| of each PC is positive. Mahalanobis D² between genotype means with the error covariance
+Σe (Rao's transformation via Cholesky), so D² is invariant to trait scale. Tocher: θ = the
+largest nearest-neighbour D²; a genotype joins a cluster while the average D² within the cluster
+stays ≤ θ. Ward (scipy, = R hclust ward.D2) on standardised Euclidean distance or on √D².
+Trait contribution (Singh 1981): the share of genotype pairs for which each trait ranks first in
+the transformed differences.
+
+## 9. Not implemented
+
+Multi-environment trials (G×E, stability), row–column designs, spatial models, marker-based
+analyses (GWAS, genomic prediction).
 
 ## References
 
 - Burton, G.W. & DeVane, E.H. (1953). *Agron. J.* 45: 478–481.
+- Cullis, B.R., Smith, A.B. & Coombes, N.E. (2006). *J. Agric. Biol. Environ. Stat.* 11: 381–393.
+- Dewey, D.R. & Lu, K.H. (1959). *Agron. J.* 51: 515–518.
+- Johnson, H.W., Robinson, H.F. & Comstock, R.E. (1955). *Agron. J.* 47: 314–318.
+- Patterson, H.D. & Williams, E.R. (1976). *Biometrika* 63: 83–92.
+- Piepho, H.-P. & Möhring, J. (2007). *Genetics* 177: 1881–1888.
+- Rao, C.R. (1952). *Advanced Statistical Methods in Biometric Research*. Wiley.
+- Singh, D. (1981). *Indian J. Genet.* 41: 237–245.
 - Cochran, W.G. & Cox, G.M. (1957). *Experimental Designs*, 2nd ed. Wiley.
 - Federer, W.T. (1956). Augmented (or hoonuiaku) designs. *Hawaiian Planters' Record* 55: 191–208.
 - Federer, W.T. (1961). Augmented designs with one-way elimination of heterogeneity. *Biometrics* 17: 447–473.

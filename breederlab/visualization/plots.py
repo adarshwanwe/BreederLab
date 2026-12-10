@@ -186,3 +186,150 @@ def variance_components_figure(result: DesignResult) -> go.Figure:
     for a in fig.layout.annotations:
         a.font = dict(size=12, color=TEXT2)
     return fig
+
+
+# ---------------------------------------------------------------- multi-trait figures
+# validated categorical order (dataviz reference palette, light mode); never cycled
+CATEGORICAL = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+DIV_NEG, DIV_MID, DIV_POS = "#ec4647", "#efefef", "#257de0"
+
+
+def correlation_heatmap(R: pd.DataFrame, title: str, pvals: pd.DataFrame | None = None) -> go.Figure:
+    """Lower triangle with values; red = negative, blue = positive, gray = 0."""
+    names = list(R.index)
+    n = len(names)
+    Z = R.to_numpy(float).copy()
+    text = np.full((n, n), "", dtype=object)
+    for i in range(n):
+        for j in range(n):
+            if j > i:
+                Z[i, j] = np.nan
+            elif np.isfinite(Z[i, j]):
+                s = ""
+                if pvals is not None and i != j:
+                    p = pvals.iloc[i, j]
+                    s = "**" if p < 0.01 else "*" if p < 0.05 else ""
+                text[i, j] = f"{Z[i, j]:.2f}{s}" if i != j else ""
+    zlim = max(1.0, float(np.nanmax(np.abs(Z))) if np.isfinite(Z).any() else 1.0)
+    fig = go.Figure(go.Heatmap(
+        z=Z, x=names, y=names, zmin=-zlim, zmax=zlim, text=text, texttemplate="%{text}",
+        textfont=dict(size=11, color=TEXT), xgap=2, ygap=2, hoverongaps=False,
+        colorscale=[[0, DIV_NEG], [0.5, DIV_MID], [1, DIV_POS]], colorbar=dict(thickness=10, len=0.8),
+        hovertemplate="%{y} – %{x}<br>r = %{z:.3f}<extra></extra>"))
+    _layout(fig, title, height=max(360, 46 * n + 120))
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    fig.update_xaxes(showgrid=False, tickangle=-35)
+    return fig
+
+
+def genetic_parameters_figure(gp: pd.DataFrame) -> go.Figure:
+    g = gp[np.isfinite(gp["PCV (%)"])]
+    fig = make_subplots(rows=1, cols=2, subplot_titles=("GCV and PCV (%)", "h² (%) and GAM (%)"),
+                        horizontal_spacing=0.1)
+    for col, name, color, c in (("GCV (%)", "GCV", BLUE, 1), ("PCV (%)", "PCV", ORANGE, 1)):
+        fig.add_trace(go.Bar(x=g["Trait"], y=g[col], name=name, marker_color=color,
+                             marker_line=dict(color="white", width=2),
+                             hovertemplate="%{x}<br>" + name + " %{y:.2f}%<extra></extra>"), 1, c)
+    fig.add_trace(go.Bar(x=g["Trait"], y=100 * g["h² (broad sense)"], name="h²", marker_color=CATEGORICAL[2],
+                         marker_line=dict(color="white", width=2),
+                         hovertemplate="%{x}<br>h² %{y:.1f}%<extra></extra>"), 1, 2)
+    fig.add_trace(go.Bar(x=g["Trait"], y=g["GAM (%)"], name="GAM", marker_color=CATEGORICAL[3],
+                         marker_line=dict(color="white", width=2),
+                         hovertemplate="%{x}<br>GAM %{y:.2f}%<extra></extra>"), 1, 2)
+    for y in (10, 20):
+        fig.add_hline(y=y, line=dict(color="#bbbbbb", dash="dot", width=1), row=1, col=1)
+    for y in (30, 60):
+        fig.add_hline(y=y, line=dict(color="#bbbbbb", dash="dot", width=1), row=1, col=2)
+    _layout(fig, "Genetic variability (dotted lines: class thresholds)", height=400, barmode="group")
+    for a in fig.layout.annotations[:2]:
+        a.font = dict(size=12, color=TEXT2)
+    fig.update_xaxes(showgrid=False)
+    return fig
+
+
+def path_figure(direct: pd.Series, dependent: str, residual: float) -> go.Figure:
+    d = direct.sort_values()
+    fig = go.Figure(go.Bar(x=d.to_numpy(), y=d.index, orientation="h",
+                           marker_color=[DIV_POS if v >= 0 else DIV_NEG for v in d],
+                           marker_line=dict(color="white", width=2),
+                           hovertemplate="%{y}<br>direct effect %{x:.3f}<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color="#999999", width=1))
+    _layout(fig, f"Direct effects on {dependent} (residual effect {residual:.3f})",
+            height=max(300, 34 * len(d) + 120))
+    fig.update_yaxes(showgrid=False)
+    return fig
+
+
+def scree_figure(summary: pd.DataFrame) -> go.Figure:
+    fig = make_subplots(specs=[[{"secondary_y": False}]])
+    fig.add_trace(go.Bar(x=summary["Component"], y=summary["Variance (%)"], name="Variance (%)",
+                         marker_color=BLUE, marker_line=dict(color="white", width=2),
+                         hovertemplate="%{x}<br>%{y:.2f}% (eigenvalue %{customdata:.3f})<extra></extra>",
+                         customdata=summary["Eigenvalue"]))
+    fig.add_trace(go.Scatter(x=summary["Component"], y=summary["Cumulative (%)"], name="Cumulative (%)",
+                             mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=8),
+                             hovertemplate="%{x}<br>cumulative %{y:.1f}%<extra></extra>"))
+    _layout(fig, "Variance explained by principal components", height=360)
+    fig.update_yaxes(title_text="% of total variance", range=[0, 105])
+    fig.update_xaxes(showgrid=False)
+    return fig
+
+
+def biplot_figure(scores: pd.DataFrame, loadings: pd.DataFrame, pct: np.ndarray, a: int = 0, b: int = 1,
+                  groups: pd.Series | None = None) -> go.Figure:
+    pa, pb = scores.columns[a], scores.columns[b]
+    fig = go.Figure()
+    if groups is None:
+        fig.add_trace(go.Scatter(x=scores[pa], y=scores[pb], mode="markers", name="Genotypes",
+                                 marker=dict(color=BLUE, size=8, line=dict(color="white", width=1)),
+                                 text=scores.index.astype(str),
+                                 hovertemplate="%{text}<br>" + pa + " %{x:.2f}<br>" + pb + " %{y:.2f}<extra></extra>"))
+    else:
+        groups = groups.loc[groups.index.intersection(scores.index)]
+        order = groups.value_counts().index.tolist()  # largest first
+        named = order if len(order) <= len(CATEGORICAL) else order[:len(CATEGORICAL) - 1]
+        for k, cl in enumerate(sorted(named)):
+            idx = groups.index[groups == cl]
+            fig.add_trace(go.Scatter(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
+                                     name=f"Cluster {cl}",
+                                     marker=dict(color=CATEGORICAL[k], size=8, line=dict(color="white", width=1)),
+                                     text=idx.astype(str),
+                                     hovertemplate="%{text} (cluster " + str(cl) + ")<extra></extra>"))
+        rest = [c for c in order if c not in named]
+        if rest:  # a ninth hue is never generated: small clusters fold into "other"
+            idx = groups.index[groups.isin(rest)]
+            fig.add_trace(go.Scatter(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
+                                     name=f"Other clusters ({len(rest)})",
+                                     marker=dict(color="#9c9c9c", size=8, line=dict(color="white", width=1)),
+                                     text=[f"{g} (cluster {groups[g]})" for g in idx],
+                                     hovertemplate="%{text}<extra></extra>"))
+    scale = 0.85 * float(np.max(np.abs(scores[[pa, pb]].to_numpy()))) / max(
+        1e-12, float(np.max(np.abs(loadings[[pa, pb]].to_numpy()))))
+    for t in loadings.index:
+        x, y = loadings.loc[t, pa] * scale, loadings.loc[t, pb] * scale
+        fig.add_annotation(x=x, y=y, ax=0, ay=0, xref="x", yref="y", axref="x", ayref="y", showarrow=True,
+                           arrowhead=2, arrowsize=1, arrowwidth=1.5, arrowcolor="#555555", text="")
+        fig.add_annotation(x=x * 1.08, y=y * 1.08, text=str(t), showarrow=False, font=dict(size=11, color=TEXT))
+    _layout(fig, f"PCA biplot ({pa} {100 * pct[a]:.1f}%, {pb} {100 * pct[b]:.1f}%)", height=560)
+    fig.update_xaxes(title_text=f"{pa} ({100 * pct[a]:.1f}%)", zeroline=True, zerolinecolor="#cccccc")
+    fig.update_yaxes(title_text=f"{pb} ({100 * pct[b]:.1f}%)", zeroline=True, zerolinecolor="#cccccc")
+    return fig
+
+
+def dendrogram_figure(link: np.ndarray, labels: list, k: int, title: str) -> go.Figure:
+    from scipy.cluster.hierarchy import dendrogram
+
+    cut = link[-(k - 1), 2] if k > 1 else link[-1, 2] * 1.01
+    dn = dendrogram(link, labels=[str(x) for x in labels], no_plot=True, color_threshold=cut)
+    fig = go.Figure()
+    for xs, ys in zip(dn["icoord"], dn["dcoord"]):
+        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="#5b6675", width=1.2),
+                                 hoverinfo="skip", showlegend=False))
+    fig.add_hline(y=cut, line=dict(color=ORANGE, dash="dot", width=1.5),
+                  annotation_text=f"cut: {k} clusters", annotation_font=dict(size=11, color=TEXT2))
+    ticks = [5 + 10 * i for i in range(len(dn["ivl"]))]
+    _layout(fig, title, height=460)
+    fig.update_xaxes(tickvals=ticks, ticktext=dn["ivl"], tickangle=-90, showgrid=False,
+                     tickfont=dict(size=8 if len(ticks) > 60 else 10))
+    fig.update_yaxes(title_text="merge height")
+    return fig

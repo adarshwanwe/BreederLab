@@ -39,8 +39,9 @@ from reportlab.platypus import (
 )
 
 from breederlab.reporting.context import ReportContext
-from breederlab.reporting.figures import ranking_png, residual_png
-from breederlab.reporting.methods_text import DATA_HANDLING_TEXT, DIAGNOSTICS_TEXT, METHODS
+from breederlab.reporting.figures import biplot_png, correlation_png, ranking_png, residual_png
+from breederlab.reporting.methods_text import (ASSOCIATION_TEXT, DATA_HANDLING_TEXT, DIAGNOSTICS_TEXT,
+                                               GENETIC_PARAMETERS_TEXT, METHODS, MULTIVARIATE_TEXT)
 from breederlab.services import analysis as svc
 
 _FONT_DIR = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
@@ -83,7 +84,8 @@ def _fmt(v, col=""):
     if v is None or (isinstance(v, float) and not np.isfinite(v)):
         return ""
     if isinstance(v, (float, np.floating)):
-        if col.lower().startswith("p"):
+        c = col.strip().lower()
+        if c == "p" or c.startswith("p (") or c.startswith("pr("):  # p-value columns only (not "PC1")
             return "<0.0001" if v < 1e-4 else f"{v:.4f}"
         a = abs(v)
         return f"{v:.4g}" if (a >= 1e5 or (0 < a < 1e-3)) else f"{v:.4f}".rstrip("0").rstrip(".") if a < 1000 else f"{v:.2f}"
@@ -167,6 +169,87 @@ def interpretation(ctx: ReportContext, trait: str) -> list[str]:
     return out
 
 
+def _img(png: bytes, frac: float = 1.0) -> Image:
+    w = WIDTH * frac
+    return Image(io.BytesIO(png), width=w, height=w * _aspect(png), kind="proportional")
+
+
+def _mat_df(M: pd.DataFrame, first: str = "Trait") -> pd.DataFrame:
+    return M.reset_index().rename(columns={"index": first})
+
+
+def _extras_story(ctx: ReportContext, start: int) -> list:
+    ex = ctx.extras
+    if not ex:
+        return []
+    st, k = [], start
+    if "gp" in ex:
+        st += [PageBreak(), P(f"{k}. Genetic parameters", "h1")]
+        k += 1
+        gp = ex["gp"]["table"]
+        cols = ["Trait", "Mean", "σ²g", "σ²p", "GCV (%)", "PCV (%)", "h² (broad sense)", "GA", "GAM (%)"]
+        st.append(_table(gp[[c for c in cols if c in gp]]))
+        st.append(P(f"Variance components: {ex['gp']['vc']}. k = {ex['gp']['k']:.4f}. Classes: "
+                    + "; ".join(f"{r['Trait']}: GCV {r['GCV class']}, PCV {r['PCV class']}, h² {r['h² class']}, "
+                                f"GAM {r['GAM class']}" for _, r in gp.iterrows()), "small"))
+        if ex["gp"]["flags"]:
+            st += _bullets([f"[{f.severity.value}] {f.code}: {f.message}" for f in ex["gp"]["flags"]])
+    if "corr" in ex:
+        c, cov = ex["corr"], ex["cov"]
+        st += [PageBreak(), P(f"{k}. Correlations", "h1")]
+        k += 1
+        st.append(P(f"Analysis of covariance on {cov.n_plots} plots ({cov.basis}); df genotypes {cov.df_g}, "
+                    f"error {cov.df_e}.", "small"))
+        from breederlab.services import analysis as _svc
+
+        for title, which in (("Genotypic correlations (r_g; no exact test)", "genotypic"),
+                             ("Phenotypic correlations (r_p; * p < 0.05, ** p < 0.01)", "phenotypic")):
+            st.append(KeepTogether([P(title, "h2"), _table(_svc.correlation_table(c, which))]))
+        st.append(_img(correlation_png(c.rp, "Phenotypic correlations"), frac=min(1.0, 0.25 + 0.09 * len(c.traits))))
+        if c.flags:
+            st += _bullets([f"[{f.severity.value}] {f.code}: {f.message}" for f in c.flags])
+    if "path" in ex:
+        pr = ex["path"]
+        st += [P(f"{k}. Path coefficient analysis ({pr.matrix} correlations; dependent: {pr.dependent})", "h1")]
+        k += 1
+        if pr.computed:
+            st.append(_table(_mat_df(pr.effects)))
+            st.append(P(f"Diagonal = direct effects; off-diagonal = indirect effects via the column trait. "
+                        f"Residual effect = {pr.residual:.4f}; R² = {pr.r_squared:.4f}; condition number = "
+                        f"{pr.condition_number:.1f}.", "small"))
+        st += _bullets([f"[{f.severity.value}] {f.code}: {f.message}" for f in pr.flags])
+    if "mv" in ex:
+        mv = ex["mv"]
+        st += [PageBreak(), P(f"{k}. Principal component analysis", "h1")]
+        k += 1
+        st.append(_table(mv["pca"].summary()))
+        st.append(P("Loadings", "h2"))
+        st.append(_table(_mat_df(mv["pca"].loadings)))
+        if len(mv["pca"].eigenvalues) >= 2:
+            st.append(_img(biplot_png(mv["pca"].scores, mv["pca"].loadings, mv["pca"].proportion,
+                                      mv["ward"].membership)))
+        st += [P(f"{k}. Genetic divergence and clustering", "h1")]
+        k += 1
+        for key, title in (("tocher", "Tocher's method (Mahalanobis D²)"), ("ward", "Ward's method")):
+            if key not in mv:
+                continue
+            cr = mv[key]
+            memb = cr.membership.groupby(cr.membership).apply(lambda s: ", ".join(map(str, s.index)))
+            st.append(KeepTogether([P(title + (f" (θ = {mv['tocher_theta']:.3f})" if key == "tocher" else
+                                              f" (distance: {cr.distance})"), "h2"),
+                                    _table(pd.DataFrame({"Cluster": [f"Cluster {c_}" for c_ in memb.index],
+                                                         "Size": cr.sizes.to_numpy(), "Genotypes": memb.to_numpy()}),
+                                           col_widths=[22 * mm, 14 * mm, WIDTH - 36 * mm])]))
+            st.append(P("Average intra- (diagonal) and inter-cluster distances", "small"))
+            st.append(_table(_mat_df(cr.intra_inter, "")))
+        if "contribution" in mv:
+            st.append(KeepTogether([P("Contribution of traits to divergence (Singh 1981)", "h2"),
+                                    _table(mv["contribution"])]))
+    if ex.get("notes"):
+        st += [P("Not computed", "h2")] + _bullets(ex["notes"])
+    return st
+
+
 def _on_page(canvas, doc, ctx: ReportContext):
     canvas.saveState()
     canvas.setFont("DejaVu", 7)
@@ -211,6 +294,13 @@ def build_pdf(ctx: ReportContext) -> bytes:
     st += _bullets(m["formulas"])
     st.append(Paragraph("Assumptions", S["h2"]))
     st += _bullets(m["assumptions"])
+    if ctx.extras:
+        st.append(Paragraph("Genetic parameters", S["h2"]))
+        st += _bullets(GENETIC_PARAMETERS_TEXT)
+        st.append(Paragraph("Association", S["h2"]))
+        st += _bullets(ASSOCIATION_TEXT)
+        st.append(Paragraph("Multivariate analysis", S["h2"]))
+        st += _bullets(MULTIVARIATE_TEXT)
     st.append(Paragraph("Diagnostics", S["h2"]))
     st += _bullets(DIAGNOSTICS_TEXT)
     st.append(Paragraph("Data handling", S["h2"]))
@@ -246,6 +336,7 @@ def build_pdf(ctx: ReportContext) -> bytes:
         st.append(KeepTogether([Paragraph("Highest means (top 15; the full table is in the Excel "
                                           "export)", S["h2"]), _table(top, max_rows=15)]))
 
+    st += _extras_story(ctx, len(res.traits) + 3)
     st.append(PageBreak())
     st.append(Paragraph("Appendix A. All warnings", S["h1"]))
     ft = svc.flags_table(res)

@@ -79,17 +79,23 @@ def load_example(design: str) -> None:
     if design == "rcbd":
         st.session_state.roles = dict(entity="genotype", block="block", traits=[
             "grain_yield", "plant_height", "days_to_flowering"], alpha=0.05)
+    elif design == "alpha":
+        st.session_state.roles = dict(entity="genotype", replication="rep", block="block", traits=[
+            "seed_yield", "plant_height", "pods_per_plant"], alpha=0.05)
     else:
         st.session_state.roles = dict(entity="entry", block="block", entry_type="type", check_value="check",
                                       check_mode="column", traits=["seed_yield_per_plant", "plant_height"],
                                       alpha=0.05)
     if st.session_state.project_name == DEFAULTS["project_name"]:
-        st.session_state.project_name = f"Example ({'RCBD' if design == 'rcbd' else 'augmented RCBD'})"
+        st.session_state.project_name = "Example (" + {"rcbd": "RCBD", "augmented": "augmented RCBD",
+                                                       "alpha": "alpha lattice"}[design] + ")"
 
 
 def role_columns() -> tuple[str, ...]:
     r = st.session_state.roles
     cols = [r.get("entity"), r.get("block")]
+    if st.session_state.design == "alpha":
+        cols.append(r.get("replication"))
     if st.session_state.design == "augmented" and r.get("check_mode", "column") == "column":
         cols.append(r.get("entry_type"))
     return tuple(c for c in cols if c)
@@ -120,6 +126,11 @@ def current_spec():
         if d == "rcbd":
             return svc.build_spec("rcbd", genotype=r["entity"], block=r["block"], traits=r["traits"],
                                   alpha=r.get("alpha", 0.05))
+        if d == "alpha":
+            if not r.get("replication"):
+                return None
+            return svc.build_spec("alpha", genotype=r["entity"], replication=r["replication"], block=r["block"],
+                                  traits=r["traits"], alpha=r.get("alpha", 0.05))
         if r.get("check_mode", "column") == "column":
             return svc.build_spec("augmented", entry=r["entity"], block=r["block"], traits=r["traits"],
                                   entry_type=r.get("entry_type"), check_value=str(r.get("check_value", "check")),
@@ -147,7 +158,12 @@ def cached_run(df: pd.DataFrame, design: str, spec_json: str):
 def validation(df: pd.DataFrame):
     r = st.session_state.roles
     t = typed()
-    return validate_dataset(df, genotype=r.get("entity"), block=r.get("block"), traits=r.get("traits", []),
+    block = r.get("block")
+    if st.session_state.design == "alpha" and r.get("replication") and block:
+        # incomplete-block labels restart in each replication: a block is (replication, block)
+        df = df.assign(**{"block within replication": df[r["replication"]].astype(str) + " / " + df[block].astype(str)})
+        block = "block within replication"
+    return validate_dataset(df, genotype=r.get("entity"), block=block, traits=r.get("traits", []),
                             invalid_cells=t.invalid_cells if not st.session_state.invalid_to_missing else
                             t.invalid_cells[~t.invalid_cells["column"].isin(st.session_state.invalid_to_missing)],
                             missing_code_counts=t.missing_code_counts)
@@ -169,3 +185,59 @@ def source_info() -> dict:
     raw: RawTable = st.session_state.raw
     return {"filename": raw.filename, "sheet": raw.sheet, "file_sha256": raw.sha256,
             "rows": len(raw.text), "columns": raw.text.shape[1]}
+
+
+# ------------------------------------------------------------ multi-trait (cached)
+@st.cache_data(show_spinner=False, max_entries=20)
+def cached_association(key: str, traits: tuple, _df: pd.DataFrame, design: str, spec_json: str, _result):
+    import json
+
+    spec = svc.DESIGNS[design].spec_cls(**json.loads(spec_json))
+    return svc.association(_df, design, spec, _result, list(traits))
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def cached_multivariate(key: str, traits: tuple, scale: bool, ward_k: int, ward_distance: str, _cov, _result):
+    return svc.multivariate(_cov, _result, list(traits), scale=scale, ward_k=ward_k, ward_distance=ward_distance)
+
+
+def remember(**choices) -> None:
+    """Keep analysis choices for the report. Widget keys are cleared when the user leaves a page,
+    so they are copied to a plain session entry that survives navigation."""
+    st.session_state.setdefault("report_choices", {}).update(choices)
+
+
+def choice(name: str, default=None):
+    return st.session_state.get("report_choices", {}).get(name, default)
+
+
+def current_spec_json() -> str:
+    import json
+
+    return json.dumps(current_spec().model_dump(), default=str)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def cached_report_extras(key: str, traits: tuple, k: float, vc_method, path_dep, path_preds: tuple, path_matrix: str,
+                         ward_k: int, ward_dist: str, scale: bool, *, _df, design: str, spec_json: str, _result):
+    import json
+
+    spec = svc.DESIGNS[design].spec_cls(**json.loads(spec_json))
+    return svc.report_extras(_result, _df, design, spec, k=k, vc_method=vc_method, traits=list(traits),
+                             path_dependent=path_dep, path_predictors=list(path_preds) or None,
+                             path_matrix=path_matrix, ward_k=ward_k, ward_distance=ward_dist, scale=scale)
+
+
+def require_current_result():
+    """Stop the page unless a current analysis exists. Returns (result, data, spec_json)."""
+    import json
+
+    res = st.session_state.result
+    if res is None:
+        st.info("No analysis yet.")
+        st.page_link("views/design.py", label="Go to Design & analysis", icon=":material/arrow_back:")
+        st.stop()
+    if not result_is_current():
+        st.warning("The data or settings changed after the last run. Re-run the analysis first.", icon="⚠️")
+        st.stop()
+    return res, analysis_data(), json.dumps(current_spec().model_dump(), default=str)
