@@ -275,7 +275,7 @@ def test_D13_reference_script_does_not_touch_committed_fixtures(tmp_path):
     assert before == after
     assert {p.name for p in tmp_path.glob("*.json")} == set(before)
     for p in tmp_path.glob("*.json"):
-        assert json.loads(p.read_text()) == json.loads((exp / p.name).read_text()), p.name
+        assert json.loads(p.read_text(encoding="utf-8")) == json.loads((exp / p.name).read_text(encoding="utf-8")), p.name
 
 
 @pytest.mark.parametrize("offset, sd", [(0.0, 1e-6), (1e6, 1e-3), (5e3, 1e-4)])

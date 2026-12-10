@@ -41,7 +41,7 @@ def results():
     out = {}
     for name, (rep, blk, geno, traits) in SETS.items():
         data = pd.read_csv(HERE / "data" / f"{name}.csv")
-        ref = json.loads((Path(REF) / f"{name}.json").read_text())
+        ref = json.loads((Path(REF) / f"{name}.json").read_text(encoding="utf-8"))
         res = analyse_alpha_lattice(data, AlphaLatticeSpec(genotype=geno, replication=rep, block=blk, traits=traits))
         out[name] = (res, ref, data)
     return out

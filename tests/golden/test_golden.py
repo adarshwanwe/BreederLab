@@ -26,7 +26,7 @@ RTOL = 1e-9
 
 def load(name):
     return (pd.read_csv(HERE / "data" / f"{name}.csv"),
-            json.loads((HERE / "expected" / f"{name}.json").read_text()))
+            json.loads((HERE / "expected" / f"{name}.json").read_text(encoding="utf-8")))
 
 
 def ref_rows(rows):
@@ -134,8 +134,8 @@ def test_r_fixtures_reproducible(tmp_path):
     fixtures. The committed files are never rewritten by the test suite (audit D13)."""
     subprocess.run(["Rscript", "tests/r_reference/reference.R", str(tmp_path)], cwd=ROOT, check=True,
                    capture_output=True)
-    committed = {p.name: json.loads(p.read_text()) for p in (HERE / "expected").glob("*.json")}
-    fresh = {p.name: json.loads(p.read_text()) for p in tmp_path.glob("*.json")}
+    committed = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (HERE / "expected").glob("*.json")}
+    fresh = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("*.json")}
     assert fresh == committed
 
 
@@ -147,7 +147,7 @@ from breederlab.statistical_analysis.diagnostics import residual_diagnostics  # 
                                           ("aug_standard", "aug")])
 def test_diagnostics_against_r(name, design):
     data = pd.read_csv(HERE / "data" / f"{name}.csv")
-    ref = json.loads((HERE / "expected" / f"diag_{name}.json").read_text())
+    ref = json.loads((HERE / "expected" / f"diag_{name}.json").read_text(encoding="utf-8"))
     if design == "rcbd":
         res = analyse_rcbd(data, RCBDSpec(genotype="genotype", block="block", traits=["yield"]))["yield"]
     else:
@@ -242,7 +242,7 @@ def test_association_and_multivariate_against_r(name):
 
     design, roles, traits, lab = MULTI[name]
     data = pd.read_csv(HERE / "data" / f"{name}.csv")
-    ref = json.loads((HERE / "expected" / f"multi_{name}.json").read_text())
+    ref = json.loads((HERE / "expected" / f"multi_{name}.json").read_text(encoding="utf-8"))
     spec = svc.build_spec(design, traits=traits, **roles)
     cov = cov_analyse(data, design, spec, traits)
     # analysis of covariance (R manova SSP matrices; k from projection matrices in R)
