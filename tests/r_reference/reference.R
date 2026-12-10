@@ -190,3 +190,56 @@ for (nm in c("alpha_complete", "alpha_missing")) {
     h2_cullis = 1 - vbar_blup / (2 * s2g), h2_pm = s2g / (s2g + vbar_blue / 2))
   write_json(out, file.path(OUT, paste0(nm, ".json")), auto_unbox = TRUE, digits = NA)
 }
+
+# ------------------------------------------------------- Association and multivariate
+hat <- function(X) { q <- qr(X); Q <- qr.Q(q)[, seq_len(q$rank), drop = FALSE]; Q %*% t(Q) }
+multi_sets <- list(
+  rcbd_multitrait = list(traits = c("DFF", "PH", "PPP", "SYP"), design = "rcbd"),
+  aug_multitrait  = list(traits = c("DFF", "DTM", "PH_cm", "PPP", "HSW_g", "SYP_g"), design = "aug"))
+for (nm in names(multi_sets)) {
+  s <- multi_sets[[nm]]; tr <- s$traits
+  d <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
+  Y <- as.matrix(d[, tr])
+  if (s$design == "rcbd") {
+    fit <- manova(Y ~ block + genotype, data = d); term <- "genotype"
+    X1 <- model.matrix(~ block, d); X2 <- model.matrix(~ block + genotype, d)
+    Z <- model.matrix(~ 0 + genotype, d)
+    fitm <- function(t) lm(as.formula(paste(t, "~ block + genotype")), data = d)
+    ent <- "genotype"; keep <- function(x) rep(TRUE, length(x))
+  } else {
+    d$chk <- d$Type == "check"
+    d$grp <- factor(ifelse(d$chk, as.character(d$Entry), "TEST"))
+    d$tst <- factor(ifelse(d$chk, "CHECK", as.character(d$Entry)))
+    fit <- manova(Y ~ Block + grp + tst, data = d); term <- "tst"
+    X1 <- model.matrix(~ Block + grp, d); X2 <- model.matrix(~ Block + grp + tst, d)
+    Z <- model.matrix(~ 0 + Entry, d)[, levels(d$Entry) %in% unique(as.character(d$Entry[!d$chk]))]
+    fitm <- function(t) lm(as.formula(paste(t, "~ Block + Entry")), data = d)
+    ent <- "Entry"; keep <- function(x) grepl("^M-", x)
+  }
+  SS <- summary(fit)$SS
+  dfs <- summary(fit)$stats[, "Df"]
+  MG <- SS[[term]] / dfs[term]; ME <- SS$Residuals / dfs["Residuals"]
+  P <- hat(X2) - hat(X1)
+  k <- sum(diag(t(Z) %*% P %*% Z)) / (qr(X2)$rank - qr(X1)$rank)
+  Sg <- (MG - ME) / k; Sp <- Sg + ME
+  rg <- cov2cor(Sg); rp <- cov2cor(Sp); re <- cov2cor(ME)
+  y <- tail(tr, 1); x <- head(tr, -1)
+  path_g <- solve(rg[x, x], rg[x, y]); path_p <- solve(rp[x, x], rp[x, y])
+  M <- sapply(tr, function(t) { e <- as.data.frame(emmeans(fitm(t), ent)); setNames(e$emmean, as.character(e[[ent]])) })
+  M <- M[keep(rownames(M)), , drop = FALSE]
+  cm <- cor(M); ct <- cor.test(M[, x[1]], M[, y])
+  pc <- prcomp(M, scale. = TRUE)
+  D2 <- t(sapply(seq_len(nrow(M)), function(i) mahalanobis(M, M[i, ], ME)))
+  hw <- hclust(dist(scale(M)), method = "ward.D2")
+  hd <- hclust(as.dist(sqrt(D2)), method = "ward.D2")
+  out <- list(traits = tr, k = k, df_g = unname(dfs[term]), df_e = unname(dfs["Residuals"]),
+              MG = MG, ME = ME, Sg = Sg, rg = rg, rp = rp, re = re,
+              path_g = as.list(path_g), path_p = as.list(path_p),
+              resid_g = sqrt(1 - sum(path_g * rg[x, y])), resid_p = sqrt(1 - sum(path_p * rp[x, y])),
+              means = data.frame(genotype = rownames(M), M, check.names = FALSE),
+              cor_means = cm, cor_test = list(r = unname(ct$estimate), p = ct$p.value),
+              pca_ev = pc$sdev^2, pca_abs_rot = abs(pc$rotation),
+              d2 = D2, genotypes = rownames(M),
+              ward_std5 = cutree(hw, 5), ward_d2_5 = cutree(hd, 5))
+  write_json(out, file.path(OUT, paste0("multi_", nm, ".json")), auto_unbox = TRUE, digits = NA)
+}
