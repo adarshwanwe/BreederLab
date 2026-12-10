@@ -17,6 +17,7 @@ import openpyxl
 import pandas as pd
 import pypdf
 import pytest
+from conftest import r_reference_available
 
 from breederlab.core.exceptions import SpecificationError
 from breederlab.data_processing.io import infer_types, read_table
@@ -214,7 +215,8 @@ def test_D11_user_text_escaped_in_markdown():
 
     at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
     at.run()
-    at.file_uploader[0].upload("![t](http://example.invalid/p.png).csv",
+    # Windows-legal filename (no / : < > " | ? *) that still carries markdown syntax
+    at.file_uploader[0].upload("![t](p.png) A_B *x*.csv",
                                b"genotype,block,y\nG1,R1,1\nG2,R1,2\nG1,R2,3\nG2,R2,5\n", "text/csv").run()
     next(b for b in at.button if b.label == "Load data").click().run()
     assert not at.exception
@@ -261,7 +263,7 @@ def test_D12_large_augmented_trial_runtime():
 
 
 # ---------------------------------------------------------------- D13
-@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R not installed")
+@pytest.mark.skipif(not r_reference_available(), reason="R or its reference packages not installed")
 def test_D13_reference_script_does_not_touch_committed_fixtures(tmp_path):
     """Before the fix the reproducibility test rewrote tests/golden/expected in
     place, so a changed reference 'healed' itself on the next run."""

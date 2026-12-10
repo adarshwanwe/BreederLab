@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import r_reference_available
 
 from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
@@ -127,7 +128,7 @@ def test_augmented_against_r(name):
             assert se.loc[k] == pytest.approx(v, rel=1e-10)
 
 
-@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R not installed")
+@pytest.mark.skipif(not r_reference_available(), reason="R or its reference packages not installed")
 def test_r_fixtures_reproducible(tmp_path):
     """Re-run the R script into a temporary directory and compare with the committed
     fixtures. The committed files are never rewritten by the test suite (audit D13)."""
