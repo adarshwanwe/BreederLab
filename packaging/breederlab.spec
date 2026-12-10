@@ -31,6 +31,10 @@ for required in ("breederlab.data_processing.io", "breederlab.services.analysis"
                  "breederlab.experimental_designs.augmented_rcbd", "breederlab.reporting.pdf"):
     assert required in hiddenimports, f"spec: {required} missing from bundle list"
 
+# loaded by name at savefig(format=...) / Image.save(format=...): invisible to PyInstaller's analysis
+hiddenimports += ["matplotlib.backends.backend_agg", "matplotlib.backends.backend_pdf",
+                  "matplotlib.backends.backend_svg", "matplotlib.backends.backend_ps",
+                  "PIL.TiffImagePlugin", "PIL.PngImagePlugin"]
 for pkg in ("streamlit", "plotly", "reportlab"):
     d, b, h = collect_all(pkg)
     datas += d

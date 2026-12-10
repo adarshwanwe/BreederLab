@@ -236,8 +236,9 @@ def selftest(logfile: Path) -> int:
         fd = svc.figure_data(res, df, "genotype", cov, corr, mv, groups=["treatment", "parent"], simulated=True)
         fig, _ = pub.render("pca_biplot_groups", fd, opts={"colour_by": "treatment", "shape_by": "parent"})
         pdf, tif = pub.export(fig, "pdf"), pub.export(fig, "tiff", 300)
+        svg, eps = pub.export(fig, "svg"), pub.export(fig, "eps")  # every format the page offers
         assert b"LiberationSans" in pdf or b"Arial" in pdf, "no embedded TrueType font"
-        assert tif[:2] in (b"II", b"MM")
+        assert tif[:2] in (b"II", b"MM") and b"<svg" in svg and eps.startswith(b"%!PS")
         return f"{len(pub.CATALOGUE)} figure types; fonts {pub.FONTS['Arial / Liberation Sans']}"
 
     def dashboard():
