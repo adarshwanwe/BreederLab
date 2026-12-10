@@ -177,7 +177,7 @@ ASPEC_AL = AlphaLatticeSpec(genotype="genotype", replication="rep", block="block
 def test_alpha_lattice_against_r(name):
     data, ref = load(name)
     tr = analyse_alpha_lattice(data, ASPEC_AL)["yield"]
-    t1, t2 = tr.anova
+    t1, t2 = tr.anova[:2]
     a1, a2 = ref_rows(ref["anova_rep_block_geno"]), ref_rows(ref["anova_rep_geno_block"])
     # intra-block ANOVA, both orders (R lm/anova)
     assert t1.row("Replication").ss == pytest.approx(a1["rep"]["ss"], rel=RTOL)
@@ -197,7 +197,7 @@ def test_alpha_lattice_against_r(name):
     np.testing.assert_allclose(m.loc[im.index, "intra_block_se"], im["se"], rtol=1e-8)
     # REML variance components (lme4), both models
     vc = next(v for v in tr.variance_components if v.method.startswith("REML, σ²e = REML residual"))
-    assert tr.variance_components[0].sigma2_e == tr.error_ms  # default: AdarshAlphaLattice convention
+    assert tr.variance_components[0].sigma2_e == tr.extra["adarsh"]["error_ms"]  # default: AdarshAlphaLattice
     rr = ref["reml_random"]
     assert vc.sigma2_g == pytest.approx(rr["genotype"], rel=1e-5)
     assert vc.sigma2_e == pytest.approx(rr["residual"], rel=1e-5)
