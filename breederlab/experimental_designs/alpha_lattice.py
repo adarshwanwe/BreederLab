@@ -41,10 +41,12 @@ MS_E(RCBD) comes from the model ignoring blocks (rep + genotype).
 E > 1 means the incomplete blocks reduced error.
 
 Variance components reported (genotypes random)
-    AdarshAlphaLattice convention (default): s2_g from REML (analysis 3), s2_e = intra-block
-                         error MS;  s2_p = s2_g + MS_E (plot basis). This is the convention of
-                         the AdarshAlphaLattice R package, so that CV, CD, GCV, PCV, h2 and GA
-                         use one error variance.
+    AdarshAlphaLattice convention (default): s2_g from REML (analysis 3: reps fixed, blocks
+                         random); s2_e = error variance of agricolae::PBIB.test(method="REML"),
+                         i.e. lme(y ~ genotype, random = ~1 | replication/block);
+                         s2_p = s2_g + s2_e. This is exactly what the AdarshAlphaLattice R package
+                         computes; its CV, SE(m), SE(d), CD and adjusted means come from the same
+                         PBIB.test model and are reported in extra["adarsh"] and the default means.
     REML:                s2_g, s2_e from analysis 3;  s2_p = s2_g + s2_e (plot basis)
     REML, entry mean:    s2_p = s2_g + vbar_BLUE / 2   (Piepho & Mohring basis)
     Henderson Method III: s2_g = (MS_G,adj - MS_E) / k from the intra-block table,
@@ -243,6 +245,26 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
                                       f"REML ({label}): block variance estimated at 0, so no inter-block "
                                       "information is recovered and the intra-block and REML genotype "
                                       "means coincide up to the treatment of blocks.", trait))
+            # AdarshAlphaLattice / agricolae::PBIB.test(method = "REML") model:
+            #   lme(y ~ genotype, random = ~1 | replication/block)  (replications ALSO random)
+            Xp = np.hstack([np.ones((n, 1)), G])
+            fit_p = fit_reml(y, Xp, {"replication": R, "block": Bk})
+            Lp = np.hstack([np.ones((ng, 1)), np.eye(ng)])
+            est_p = fit_p.estimable(Lp)
+            Vp = fit_p.variance(Lp)
+            reml["pbib_mean"] = np.where(est_p, fit_p.estimate(Lp).ravel(), np.nan)
+            reml["pbib_se"] = np.where(est_p, np.sqrt(np.clip(np.diag(Vp), 0, None)), np.nan)
+            ok = np.flatnonzero(est_p)
+            Vpe = Vp[np.ix_(ok, ok)]
+            dd = np.diag(Vpe)
+            iu = np.triu_indices(len(ok), 1)
+            reml["pbib_pair_se"] = np.sqrt(np.clip(dd[iu[0]] + dd[iu[1]] - 2 * Vpe[iu], 0, None))
+            C = Lp[ok[:-1]] - Lp[ok[-1]]  # genotype contrasts
+            cb = C @ fit_p.beta
+            F_w = float(cb @ np.linalg.solve(C @ fit_p.XtViX_pinv @ C.T, cb) / C.shape[0])
+            reml["pbib"] = fit_p
+            reml["pbib_F"] = F_w
+            reml["pbib_q"] = C.shape[0]
             if "genotype" in fit_r.boundary:
                 flags.append(Flag("REML_GENOTYPE_VARIANCE_ZERO", Severity.WARNING,
                                   "REML estimate of the genotypic variance is 0 (boundary). Heritability "
@@ -263,9 +285,10 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
         s2g, s2e, s2b = fr.sigma2["genotype"], fr.sigma2["residual"], fr.sigma2["block"]
         # Default = AdarshAlphaLattice convention (validated in thesis use): REML s2_g with the
         # intra-block error MS, so CV, CD, GCV, PCV, h2 and GA share one error variance.
-        vcs.append(VarianceComponents(s2g, ms_e, s2g + ms_e, "plot (single observation)", float("nan"),
-                                      "REML σ²g; σ²e = intra-block error MS",
-                                      "AdarshAlphaLattice convention (default)"))
+        s2e_p = reml["pbib"].sigma2["residual"]
+        vcs.append(VarianceComponents(s2g, s2e_p, s2g + s2e_p, "plot (single observation)", float("nan"),
+                                      "REML σ²g (rep fixed, blocks random); σ²e = PBIB.test REML error "
+                                      "(reps and blocks random)", "AdarshAlphaLattice convention (default)"))
         vcs.append(VarianceComponents(s2g, s2e, s2g + s2e, "plot (single observation)", float("nan"),
                                       "REML (genotypes and blocks random)", "REML, σ²e = REML residual"))
         vcs.append(VarianceComponents(s2g, s2e, s2g + reml["vbar_blue"] / 2,
@@ -277,6 +300,31 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
                      vbar_blue=reml["vbar_blue"], vbar_blup=reml["vbar_blup"],
                      efficiency_vs_rcbd=(2 * ms_e_rcbd / nr) / reml["vbar_blue"],
                      loglik_random=fr.loglik)
+    anova_tables = [t1, t2]
+    if "pbib" in reml:
+        from scipy import stats as _st
+
+        s2e_p = reml["pbib"].sigma2["residual"]
+        q, F_w = reml["pbib_q"], reml["pbib_F"]
+        p_w = float(_st.f.sf(F_w, q, err_df))
+        sem = float(np.nanmean(reml["pbib_se"]))
+        sed = float(np.mean(reml["pbib_pair_se"]))
+        gm_ = float(y.mean())
+        extra["adarsh"] = {
+            "error_ms": s2e_p, "error_df": err_df, "cv_percent": 100 * np.sqrt(s2e_p) / gm_ if gm_ > 0 else np.nan,
+            "genotype_ms": F_w * s2e_p, "genotype_df": q, "genotype_F": F_w, "genotype_p": p_w,
+            "sem": sem, "sed": sed, "cd": base.critical_difference(sed, err_df, spec.alpha),
+            "sigma2_rep": reml["pbib"].sigma2["replication"], "sigma2_block": reml["pbib"].sigma2["block"],
+        }
+        anova_tables.append(AnovaTable(
+            "ANOVA (AdarshAlphaLattice thesis format)",
+            (AnovaRow("Replication", d1.dfs[0], s1[0], s1[0] / d1.dfs[0]),
+             AnovaRow("Blocks within replication", d1.dfs[1], s1[1], s1[1] / d1.dfs[1] if d1.dfs[1] else None),
+             AnovaRow("Genotype (adjusted, REML)", q, F_w * s2e_p * q, F_w * s2e_p, F_w, p_w, "Error (REML)"),
+             AnovaRow("Error (REML)", err_df, s2e_p * err_df, s2e_p)),
+            "Replication and block MS: sequential least squares (aov); genotype and error: REML with "
+            "replications and blocks random (agricolae PBIB.test), F = Wald F on (q, intra-block error df)",
+            "Reproduces AdarshAlphaLattice::alpha_lattice() (agricolae::PBIB.test, method = 'REML')."))
     vcs.append(VarianceComponents(s2g_h, ms_e, s2g_h + ms_e, "plot (single observation)", k_h,
                                   "Genotype (adjusted for blocks), intra-block",
                                   "Henderson Method III, intra-block ANOVA (exact k)"))
@@ -288,7 +336,10 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
     raw = d.groupby(spec.genotype)[trait].agg(["mean", "count"]).reindex(glev)
     means = pd.DataFrame({
         "genotype": glev, "n": raw["count"].to_numpy(), "raw_mean": raw["mean"].to_numpy(),
-        "adjusted_mean": reml.get("blue", m_intra), "se_mean": reml.get("blue_se", se_intra),
+        # default adjusted mean = AdarshAlphaLattice / PBIB.test (REML, reps and blocks random)
+        "adjusted_mean": reml.get("pbib_mean", reml.get("blue", m_intra)),
+        "se_mean": reml.get("pbib_se", reml.get("blue_se", se_intra)),
+        "blue": reml.get("blue", m_intra), "blue_se": reml.get("blue_se", se_intra),
         "intra_block_mean": m_intra, "intra_block_se": se_intra,
     })
     if "blup" in reml:
@@ -302,6 +353,11 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
         return float(np.sqrt(mean_pairwise_diff_variance(Vs))), float(S.min()), float(S.max())
 
     rows = []
+    if "adarsh" in extra:
+        a = extra["adarsh"]
+        rows.append({"comparison": "two genotypes (AdarshAlphaLattice / PBIB.test: mean pairwise SE)",
+                     "se_d": a["sed"], "se_d_min": float(reml["pbib_pair_se"].min()),
+                     "se_d_max": float(reml["pbib_pair_se"].max()), "cd": a["cd"], "alpha": spec.alpha})
     if "Vf" in reml:
         a, lo, hi = _pair_stats(reml["Vf"], np.isfinite(reml["blue"]))
         rows.append({"comparison": "two genotypes (REML BLUEs, blocks random)", "se_d": a, "se_d_min": lo,
@@ -326,7 +382,7 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
                                                              "block": rbkey.to_numpy()}),
         n_reps=nr, n_blocks=nb,
     )
-    return TraitResult(trait=trait, n_obs=n, grand_mean=gm, anova=(t1, t2), means=means,
+    return TraitResult(trait=trait, n_obs=n, grand_mean=gm, anova=tuple(anova_tables), means=means,
                        standard_errors=se_tab, variance_components=tuple(vcs), cv_percent=float(cv),
                        error_df=err_df, error_ms=float(ms_e), flags=tuple(flags), extra=extra)
 

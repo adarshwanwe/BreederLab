@@ -165,3 +165,41 @@ def safe_csv(df: pd.DataFrame) -> str:
         if not pd.api.types.is_numeric_dtype(out[c]):
             out[c] = out[c].map(lambda v: "'" + v if isinstance(v, str) and v.startswith(_FORMULA_PREFIX) else v)
     return out.to_csv(index=False)
+
+
+# ------------------------------------------------------------ genetic parameters
+from breederlab.genetic_parameters import variability as gpmod  # noqa: E402
+
+DEGENERATE_CODES = {"ZERO_ERROR_VARIANCE", "CONSTANT_TRAIT"}
+
+
+def vc_method_labels(result: DesignResult) -> list[str]:
+    """Variance-component estimators available (labels from the first trait that has them)."""
+    for tr in result.traits.values():
+        if tr.variance_components:
+            return [v.method for v in tr.variance_components]
+    return []
+
+
+def gp_mean(result: DesignResult, trait: str) -> tuple[float, str]:
+    """Mean on which GCV/PCV/GAM are expressed: the population whose σ²g was estimated."""
+    tr = result[trait]
+    if "type" in tr.means:  # augmented: σ²g refers to the test entries
+        tests = tr.means[tr.means["type"] == "test"]["adjusted_mean"].dropna()
+        return float(tests.mean()), "mean of adjusted test-entry means"
+    return float(tr.grand_mean), "grand mean of analysed plots"
+
+
+def genetic_parameters(result: DesignResult, k: float = gpmod.DEFAULT_K, vc_method: str | None = None):
+    rows, flags = [], []
+    for t, tr in result.traits.items():
+        if not tr.variance_components:
+            continue
+        vcs = tr.variance_components
+        vc = next((v for v in vcs if v.method == vc_method), vcs[0]) if vc_method else vcs[0]
+        mean, basis = gp_mean(result, t)
+        degenerate = any(f.code in DEGENERATE_CODES for f in tr.flags)
+        gp, fl = gpmod.compute(t, vc, mean, basis, k=k, degenerate=degenerate)
+        rows.append(gp)
+        flags += fl
+    return gpmod.table(rows), flags, rows
