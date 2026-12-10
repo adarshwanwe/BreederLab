@@ -37,7 +37,7 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Build application folder (PyInstaller)
-        run: pyinstaller packaging/breederlab.spec --noconfirm
+        run: python -m PyInstaller packaging/breederlab.spec --noconfirm
 
       - name: Self-test the packaged program
         shell: pwsh

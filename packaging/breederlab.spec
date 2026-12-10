@@ -4,7 +4,7 @@
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 WIN = sys.platform.startswith("win")
@@ -16,7 +16,18 @@ datas = [
     (str(ROOT / "docs" / "AUDIT.md"), "docs"),
 ]
 binaries = []
-hiddenimports = collect_submodules("breederlab")   # imported by app/ scripts, invisible to analysis
+# All breederlab modules, listed from the source tree. The app/ page scripts import
+# them, and PyInstaller cannot see those imports. collect_submodules() would need
+# breederlab importable at build time, which fails when the build runs as the
+# `pyinstaller` console script (the Windows CI case), silently returning nothing.
+PKG = ROOT / "breederlab"
+hiddenimports = sorted(
+    ".".join(p.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__")
+    for p in PKG.rglob("*.py") if "__pycache__" not in p.parts
+)
+for required in ("breederlab.data_processing.io", "breederlab.services.analysis",
+                 "breederlab.experimental_designs.augmented_rcbd", "breederlab.reporting.pdf"):
+    assert required in hiddenimports, f"spec: {required} missing from bundle list"
 
 for pkg in ("streamlit", "plotly", "reportlab"):
     d, b, h = collect_all(pkg)
