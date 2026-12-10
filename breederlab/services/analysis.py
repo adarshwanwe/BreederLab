@@ -203,3 +203,25 @@ def genetic_parameters(result: DesignResult, k: float = gpmod.DEFAULT_K, vc_meth
         rows.append(gp)
         flags += fl
     return gpmod.table(rows), flags, rows
+
+
+# ------------------------------------------------------------ multi-trait inputs
+def mean_column(tr) -> str:
+    return "adjusted_mean" if "adjusted_mean" in tr.means else "ls_mean"
+
+
+def label_column(tr) -> str:
+    return "entry" if "entry" in tr.means else "genotype"
+
+
+def adjusted_means_matrix(result: DesignResult, traits: list[str], tests_only: bool = True) -> pd.DataFrame:
+    """Genotype x trait matrix of adjusted means. For augmented designs, test entries only
+    (the population whose genetic parameters are estimated) unless tests_only=False."""
+    cols = {}
+    for t in traits:
+        tr = result[t]
+        m = tr.means
+        if tests_only and "type" in m:
+            m = m[m["type"] == "test"]
+        cols[t] = m.set_index(label_column(tr))[mean_column(tr)]
+    return pd.DataFrame(cols)

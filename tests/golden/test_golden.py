@@ -215,3 +215,70 @@ def test_alpha_lattice_against_r(name):
     assert tr.extra["h2_piepho_mohring"] == pytest.approx(ref["h2_pm"], rel=1e-4)
     assert tr.extra["efficiency_vs_rcbd"] == pytest.approx(
         (2 * ref["mse_rcbd"] / ref["n_reps"]) / ref["vbar_blue"], rel=1e-4)
+
+
+# ------------------------------------------------------- Association and multivariate
+from breederlab.association.correlation import correlations  # noqa: E402
+from breederlab.association.covariance import analyse as cov_analyse  # noqa: E402
+from breederlab.association.path_analysis import path_analysis  # noqa: E402
+from breederlab.multivariate import divergence as dv  # noqa: E402
+from breederlab.multivariate.pca import pca  # noqa: E402
+
+MULTI = {
+    "rcbd_multitrait": ("rcbd", dict(genotype="genotype", block="block"), ["DFF", "PH", "PPP", "SYP"], "genotype"),
+    "aug_multitrait": ("augmented", dict(entry="Entry", block="Block", entry_type="Type"),
+                       ["DFF", "DTM", "PH_cm", "PPP", "HSW_g", "SYP_g"], "entry"),
+}
+
+
+def _same_partition(a, b) -> bool:
+    a, b = np.asarray(a), np.asarray(b)
+    return all(len(set(b[a == v])) == 1 for v in set(a)) and len(set(a)) == len(set(b))
+
+
+@pytest.mark.parametrize("name", list(MULTI))
+def test_association_and_multivariate_against_r(name):
+    from breederlab.services import analysis as svc
+
+    design, roles, traits, lab = MULTI[name]
+    data = pd.read_csv(HERE / "data" / f"{name}.csv")
+    ref = json.loads((HERE / "expected" / f"multi_{name}.json").read_text())
+    spec = svc.build_spec(design, traits=traits, **roles)
+    cov = cov_analyse(data, design, spec, traits)
+    # analysis of covariance (R manova SSP matrices; k from projection matrices in R)
+    assert cov.k == pytest.approx(ref["k"], rel=1e-10)
+    assert (cov.df_g, cov.df_e) == (ref["df_g"], ref["df_e"])
+    np.testing.assert_allclose(cov.MG, ref["MG"], rtol=1e-9)
+    np.testing.assert_allclose(cov.ME, ref["ME"], rtol=1e-9)
+    np.testing.assert_allclose(cov.Sg, ref["Sg"], rtol=1e-8, atol=1e-10)
+    res = svc.run_analysis(data, design, spec)
+    means = svc.adjusted_means_matrix(res, traits)
+    rm = pd.DataFrame(ref["means"]).set_index("genotype")[traits]
+    assert set(means.index) == set(rm.index)
+    means = means.loc[rm.index]
+    np.testing.assert_allclose(means.to_numpy(), rm.to_numpy(), rtol=1e-9)
+    c = correlations(cov, means)
+    np.testing.assert_allclose(c.rg.to_numpy(), ref["rg"], rtol=1e-8)
+    np.testing.assert_allclose(c.rp.to_numpy(), ref["rp"], rtol=1e-8)
+    np.testing.assert_allclose(c.re.to_numpy(), ref["re"], rtol=1e-8)
+    np.testing.assert_allclose(c.means_r.to_numpy(), ref["cor_means"], rtol=1e-9)
+    assert c.means_p.loc[traits[0], traits[-1]] == pytest.approx(ref["cor_test"]["p"], rel=1e-8)
+    # path analysis (solve in R)
+    for mat, R_, key in (("genotypic", c.rg, "g"), ("phenotypic", c.rp, "p")):
+        pr = path_analysis(R_, traits[-1], traits[:-1], mat)
+        assert pr.computed
+        np.testing.assert_allclose(pr.direct.to_numpy(), [ref[f"path_{key}"][t] for t in traits[:-1]], rtol=1e-9)
+        assert pr.residual == pytest.approx(ref[f"resid_{key}"], rel=1e-9)
+        np.testing.assert_allclose(pr.effects.iloc[:, -1].to_numpy(), R_.loc[traits[:-1], traits[-1]], rtol=1e-9)
+    # PCA (prcomp, scaled): eigenvalues, |loadings|
+    p = pca(means, scale=True)
+    np.testing.assert_allclose(p.eigenvalues, ref["pca_ev"], rtol=1e-9)
+    np.testing.assert_allclose(np.abs(p.loadings.to_numpy()), ref["pca_abs_rot"], rtol=1e-7, atol=1e-10)
+    # Mahalanobis D² (R mahalanobis with the error dispersion matrix)
+    D2 = dv.mahalanobis_d2(means, cov.ME)
+    np.testing.assert_allclose(D2.to_numpy(), ref["d2"], rtol=1e-8, atol=1e-9)
+    # Ward clusters (hclust ward.D2): same partitions
+    w, _ = dv.ward(means, 5)
+    assert _same_partition(w.to_numpy(), ref["ward_std5"])
+    wd, _ = dv.ward_on_d2(D2, 5)
+    assert _same_partition(wd.to_numpy(), ref["ward_d2_5"])

@@ -30,3 +30,21 @@ from breederlab.simulation.synthetic import simulate_alpha_lattice  # noqa: E402
 simulate_alpha_lattice(24, 4, 3, seed=31)[0].to_csv(OUT / "alpha_complete.csv", index=False)
 simulate_alpha_lattice(30, 5, 2, missing=4, seed=32)[0].to_csv(OUT / "alpha_missing.csv", index=False)
 print("alpha lattice fixtures written")
+
+# multi-trait RCBD with correlated genotypic effects (association / multivariate references)
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+_rng = np.random.default_rng(41)
+_G = np.array([[9, 4, 3, 2], [4, 16, 6, 1], [3, 6, 25, 8], [2, 1, 8, 4]], float)
+_E = np.array([[3, 1, .5, .2], [1, 5, 1, .3], [.5, 1, 8, 1], [.2, .3, 1, 1.5]], float)
+_g = _rng.multivariate_normal(np.zeros(4), _G, 25)
+_b = _rng.normal(0, 2, (3, 4))
+_rows = []
+for _j in range(3):
+    for _i in _rng.permutation(25):
+        _y = np.array([40, 95, 60, 12]) + _g[_i] + _b[_j] + _rng.multivariate_normal(np.zeros(4), _E)
+        _rows.append({"genotype": f"G{_i + 1:02d}", "block": f"R{_j + 1}", "DFF": _y[0], "PH": _y[1],
+                      "PPP": _y[2], "SYP": _y[3]})
+pd.DataFrame(_rows).round(3).to_csv(OUT / "rcbd_multitrait.csv", index=False)
+print("multi-trait RCBD written")
