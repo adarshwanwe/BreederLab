@@ -41,7 +41,11 @@ MS_E(RCBD) comes from the model ignoring blocks (rep + genotype).
 E > 1 means the incomplete blocks reduced error.
 
 Variance components reported (genotypes random)
-    REML (default):      s2_g, s2_e from analysis 3;  s2_p = s2_g + s2_e (plot basis)
+    AdarshAlphaLattice convention (default): s2_g from REML (analysis 3), s2_e = intra-block
+                         error MS;  s2_p = s2_g + MS_E (plot basis). This is the convention of
+                         the AdarshAlphaLattice R package, so that CV, CD, GCV, PCV, h2 and GA
+                         use one error variance.
+    REML:                s2_g, s2_e from analysis 3;  s2_p = s2_g + s2_e (plot basis)
     REML, entry mean:    s2_p = s2_g + vbar_BLUE / 2   (Piepho & Mohring basis)
     Henderson Method III: s2_g = (MS_G,adj - MS_E) / k from the intra-block table,
                           with k exact.
@@ -257,8 +261,13 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
     if "random" in reml:
         fr = reml["random"]
         s2g, s2e, s2b = fr.sigma2["genotype"], fr.sigma2["residual"], fr.sigma2["block"]
+        # Default = AdarshAlphaLattice convention (validated in thesis use): REML s2_g with the
+        # intra-block error MS, so CV, CD, GCV, PCV, h2 and GA share one error variance.
+        vcs.append(VarianceComponents(s2g, ms_e, s2g + ms_e, "plot (single observation)", float("nan"),
+                                      "REML σ²g; σ²e = intra-block error MS",
+                                      "AdarshAlphaLattice convention (default)"))
         vcs.append(VarianceComponents(s2g, s2e, s2g + s2e, "plot (single observation)", float("nan"),
-                                      "REML (genotypes and blocks random)", "REML (default)"))
+                                      "REML (genotypes and blocks random)", "REML, σ²e = REML residual"))
         vcs.append(VarianceComponents(s2g, s2e, s2g + reml["vbar_blue"] / 2,
                                       "entry mean (Piepho & Möhring: σ²g + v̄_BLUE/2)", float("nan"),
                                       "REML (genotypes and blocks random)", "REML, entry-mean basis"))

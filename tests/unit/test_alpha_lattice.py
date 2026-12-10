@@ -61,7 +61,7 @@ def test_reml_unavailable_falls_back_to_intra_block(monkeypatch):
     df, _ = simulate_alpha_lattice(seed=2)
     tr = analyse_alpha_lattice(df, SPEC)["yield"]
     assert any(f.code == "REML_UNAVAILABLE" for f in tr.flags)
-    assert tr.variance_components[0].method.startswith("Henderson")
+    assert tr.variance_components[0].method.startswith("Henderson")  # REML rows absent
     np.testing.assert_allclose(tr.means["adjusted_mean"], tr.means["intra_block_mean"])
 
 
