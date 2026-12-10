@@ -99,7 +99,7 @@ def test_alpha_default_is_adarsh_convention():
     tr = res["yield"]
     _, _, rows = svc.genetic_parameters(res)
     vg = tr.variance_components[0].sigma2_g
-    vp = vg + tr.error_ms  # Vg (REML) + MSE (alpha lattice ANOVA)
+    vp = vg + tr.extra["adarsh"]["error_ms"]  # Vg (REML) + MSE of the PBIB.test REML ANOVA
     h2 = vg / vp
     assert rows[0].h2 == pytest.approx(h2)
     assert rows[0].gcv == pytest.approx(np.sqrt(vg) / tr.grand_mean * 100)
