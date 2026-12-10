@@ -8,7 +8,7 @@ ENGINE = ["core", "data_processing", "experimental_designs", "statistical_analys
 
 
 def _imports(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     out = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
