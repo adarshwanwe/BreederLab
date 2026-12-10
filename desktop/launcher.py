@@ -227,6 +227,14 @@ def selftest(logfile: Path) -> int:
 
         at = AppTest.from_file(str(APP_SCRIPT), default_timeout=120)
         at.run()
+
+        def must_be_clean(where):
+            if at.exception:
+                raise AssertionError(f"{where}: " + " | ".join(str(e.value) for e in at.exception)
+                                     + "\n" + "\n".join("".join(e.stack_trace or []) if isinstance(e.stack_trace, list)
+                                                         else str(e.stack_trace) for e in at.exception))
+
+        must_be_clean("landing page")
         at.segmented_control(key="data_source").set_value("Simulated example").run()
         next(b for b in at.button if b.label == "Load example").click().run()
         at.switch_page("views/design.py").run()
