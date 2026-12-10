@@ -29,7 +29,7 @@ for pkg in ("streamlit", "plotly", "pandas", "numpy", "scipy", "pydantic", "open
         datas += copy_metadata(pkg)
     except Exception:
         pass
-hiddenimports += ["webview", "tkinter", "scipy.special._cdflib", "openpyxl.cell._writer"]
+hiddenimports += ["webview", "tkinter", "openpyxl.cell._writer"]
 if WIN:
     hiddenimports += ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr_loader", "pythonnet"]
 

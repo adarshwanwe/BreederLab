@@ -69,6 +69,16 @@ jobs:
           if ($q.ExitCode -ne 0) { throw "installed self-test failed ($($q.ExitCode))" }
           Copy-Item $log dist\installer\
 
+      - name: Upload logs if anything failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-logs
+          path: |
+            ~/AppData/Local/BreederLab/logs/
+            ${{ runner.temp }}/selftest-*.txt
+          if-no-files-found: ignore
+
       - name: Upload installer (build artifact)
         uses: actions/upload-artifact@v4
         with:
