@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from breederlab.core.results import DesignResult
+from breederlab.experimental_designs.alpha_lattice import AlphaLatticeSpec, analyse_alpha_lattice
 from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
 from breederlab.simulation.synthetic import simulate_augmented, simulate_rcbd
@@ -42,6 +43,11 @@ DESIGNS: dict[str, DesignInfo] = {
         "Treatment (eliminating blocks)",
         "Checks are repeated in every block and test entries appear once. Error is "
         "estimated from the checks."),
+    "alpha": DesignInfo(
+        "alpha", "Alpha lattice (resolvable incomplete blocks)", AlphaLatticeSpec, analyse_alpha_lattice,
+        "genotype", "Genotype (adjusted for blocks)",
+        "Every genotype is in every replication, and replications are split into incomplete "
+        "blocks. Analysed by intra-block ANOVA and REML."),
 }
 
 
@@ -61,7 +67,8 @@ def spec_key(spec) -> str:
 def _effect_row(result: DesignResult, trait: str):
     tab = result[trait].anova[0]
     for r in tab.rows:
-        if r.source in ("Genotype", "Genotype (eliminating blocks)", "Treatment (eliminating blocks)"):
+        if r.source in ("Genotype", "Genotype (eliminating blocks)", "Treatment (eliminating blocks)",
+                        "Genotype (adjusted for blocks)"):
             return r
     raise KeyError("no genotype/treatment row")
 

@@ -95,3 +95,44 @@ def simulate_augmented(
     truth = {"mu": mu, "check_effects": check_effects, "g": g, "b": b,
              "sigma2_g": sigma2_g, "sigma2_e": sigma2_e, "test_block": test_block}
     return pd.DataFrame(rows), truth
+
+
+def simulate_alpha_lattice(
+    n_genotypes: int = 24,
+    block_size: int = 4,
+    n_reps: int = 3,
+    mu: float = 50.0,
+    sigma2_g: float = 16.0,
+    sigma2_r: float = 4.0,
+    sigma2_b: float = 6.0,
+    sigma2_e: float = 4.0,
+    missing: int = 0,
+    seed: int = 1,
+    trait: str = "yield",
+) -> tuple[pd.DataFrame, dict]:
+    """Resolvable incomplete-block (alpha-type) layout: every genotype once per
+    replication, replications split into blocks of `block_size`.
+
+    The allocation is random within each replication (a valid resolvable design,
+    not an optimised alpha design), which is sufficient for testing estimators.
+    Block labels restart in every replication (B1..Bs), as in field books.
+    """
+    if n_genotypes % block_size:
+        raise ValueError("n_genotypes must be a multiple of block_size")
+    rng = np.random.default_rng(seed)
+    s = n_genotypes // block_size
+    g = rng.normal(0, np.sqrt(sigma2_g), n_genotypes)
+    rep = rng.normal(0, np.sqrt(sigma2_r), n_reps)
+    blk = rng.normal(0, np.sqrt(sigma2_b), (n_reps, s))
+    rows = []
+    for r in range(n_reps):
+        perm = rng.permutation(n_genotypes)
+        for b in range(s):
+            for i in perm[b * block_size:(b + 1) * block_size]:
+                rows.append({"rep": f"R{r + 1}", "block": f"B{b + 1}", "genotype": f"G{i + 1:03d}",
+                             trait: mu + g[i] + rep[r] + blk[r, b] + rng.normal(0, np.sqrt(sigma2_e))})
+    df = pd.DataFrame(rows)
+    if missing:
+        drop = rng.choice(len(df), size=missing, replace=False)
+        df.loc[drop, trait] = np.nan
+    return df, {"g": g, "sigma2_g": sigma2_g, "sigma2_b": sigma2_b, "sigma2_e": sigma2_e}
