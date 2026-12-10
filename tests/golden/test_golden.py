@@ -196,7 +196,8 @@ def test_alpha_lattice_against_r(name):
     np.testing.assert_allclose(m.loc[im.index, "intra_block_mean"], im["mean"], rtol=1e-9)
     np.testing.assert_allclose(m.loc[im.index, "intra_block_se"], im["se"], rtol=1e-8)
     # REML variance components (lme4), both models
-    vc = tr.variance_components[0]
+    vc = next(v for v in tr.variance_components if v.method.startswith("REML, σ²e = REML residual"))
+    assert tr.variance_components[0].sigma2_e == tr.error_ms  # default: AdarshAlphaLattice convention
     rr = ref["reml_random"]
     assert vc.sigma2_g == pytest.approx(rr["genotype"], rel=1e-5)
     assert vc.sigma2_e == pytest.approx(rr["residual"], rel=1e-5)

@@ -21,7 +21,9 @@ jobs:
       - name: Install AdarshAlphaLattice and its dependencies
         run: |
           Rscript -e 'install.packages(c("agricolae","lme4","lmerTest","emmeans","readxl","jsonlite","remotes"))'
-          Rscript -e 'remotes::install_github("adarshwanwe/AdarshAlphaLattice", upgrade = "never")'
+          git clone --depth 1 https://github.com/adarshwanwe/AdarshAlphaLattice "$RUNNER_TEMP/AdarshAlphaLattice"
+          git -C "$RUNNER_TEMP/AdarshAlphaLattice" log -1 --format="AdarshAlphaLattice commit %H (%cs)"
+          R CMD INSTALL "$RUNNER_TEMP/AdarshAlphaLattice"
 
       - name: Run AdarshAlphaLattice on the reference datasets
         run: Rscript tests/r_reference/adarsh_reference.R "$RUNNER_TEMP/adarsh"
