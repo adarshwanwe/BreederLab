@@ -123,3 +123,38 @@ def test_report_uses_choices_made_on_analysis_pages():
     assert not at.exception, at.exception
     assert at.session_state["report_choices"]["ward_k"] == 3  # ... but the report still sees the choice
     assert not any("Not in report" in c.value for c in at.caption)
+
+
+def _walk(node):
+    yield node
+    for ch in getattr(node, "children", {}).values():
+        yield from _walk(ch)
+
+
+@pytest.mark.parametrize("design", ["alpha", "augmented", "rcbd"])
+def test_figure_catalogue_page(design):
+    import io
+    import zipfile
+
+    at = _run_analysis(_load_example(_fresh(), design))
+    at.switch_page("views/figures.py").run()
+    assert not at.exception, at.exception
+    for fam in ("Correlation", "PCA", "Clustering", "Groups"):
+        at.button_group(key="fig_family").set_value(fam).run()
+        assert not at.exception, (fam, at.exception)
+        n_img = sum(1 for e in _walk(at._tree) if type(e).__name__ == "Image")
+        n_na = sum(1 for i in at.info if "not available" in i.value or "Choose" in i.value or "Needs" in i.value)
+        assert n_img + n_na >= 1, fam  # every figure is drawn or says why not
+    # pick two figures from different families and build the set
+    at.button_group(key="fig_family").set_value("Correlation").run()
+    at.checkbox(key="fig_pick_corr_triangle").check().run()
+    at.button_group(key="fig_family").set_value("PCA").run()
+    at.checkbox(key="fig_pick_pca_scree").check().run()
+    assert set(at.session_state["fig_chosen"]) == {"corr_triangle", "pca_scree"}
+    next(b for b in at.button if b.label.startswith("Build ZIP")).click().run()
+    assert not at.exception, at.exception
+    z = zipfile.ZipFile(io.BytesIO(at.session_state["fig_zip"]))
+    names = z.namelist()
+    assert "README.txt" in names and any(n.endswith(".png") for n in names)
+    assert any(n.startswith("tables/") and n.endswith(".csv") for n in names)
+    assert "SIMULATED" in z.read("README.txt").decode()

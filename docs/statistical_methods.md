@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.3.0)
+# BreederLab — statistical methods (engine v0.4.0)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **RCBD**, and the **augmented RCBD**. Each
@@ -257,7 +257,25 @@ stays ≤ θ. Ward (scipy, = R hclust ward.D2) on standardised Euclidean distanc
 Trait contribution (Singh 1981): the share of genotype pairs for which each trait ranks first in
 the transformed differences.
 
-## 9. Not implemented
+## 9. Quantities drawn in the publication figures — `multivariate/pca.py`, `visualization/publication.py`
+
+* Trait–component correlation (correlation circle) = Pearson correlation of the trait means with the
+  component scores; for a standardised PCA this equals loading × √eigenvalue (FactoMineR `var$coord`).
+  cos² = its square (rows sum to 1 over all components). Contribution (%) = 100 × loading²
+  (columns sum to 100; FactoMineR `var$contrib`). Checked against Adarsh's soybean M2 FactoMineR output
+  (147 genotypes, 14 traits): eigenvalues, loadings, contributions and scores agree to the 3 decimals
+  of the saved tables (scores after FactoMineR's n rather than n − 1 scaling); Ward k = 5 gives the
+  identical partition to R `hclust(dist(scale(X)), "ward.D2")`.
+* Biplot arrows are loadings scaled by 0.85 × min(max|score| / max|loading|) over the two axes (the
+  factor is printed in the caption). Group ellipses: normal-theory 95% region, radius √(2 F₀.₉₅(2, n − 1))
+  as ggplot2 `stat_ellipse(type = "norm")`; not drawn for checks or groups of fewer than 5 genotypes.
+* Clustered heatmap: z = (mean − trait mean)/SD over genotypes, capped at ±3 for colour only (values
+  in the exported CSV are not capped); rows grouped by cluster and ordered within cluster by Ward;
+  traits ordered by Ward clustering of the z-score columns. Cluster-mean heatmap: colour = z of the
+  cluster means across clusters, label = cluster mean.
+* Scatter-plot matrix: r and its t-test (n − 2 df) are computed from the plotted genotype means.
+
+## 10. Not implemented
 
 Multi-environment trials (G×E, stability), row–column designs, spatial models, marker-based
 analyses (GWAS, genomic prediction).

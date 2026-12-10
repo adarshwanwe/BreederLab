@@ -6,4 +6,4 @@ returns an immutable result object carrying estimates, degrees of freedom,
 the statistical model, its assumptions and any warnings ("flags").
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

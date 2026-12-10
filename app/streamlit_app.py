@@ -42,6 +42,7 @@ pages = {
         st.Page("views/association.py", title="Association", icon=":material/hub:"),
         st.Page("views/multivariate.py", title="Multivariate", icon=":material/bubble_chart:"),
         st.Page("views/plots.py", title="Plots", icon=":material/scatter_plot:"),
+        st.Page("views/figures.py", title="Figures", icon=":material/photo_library:"),
         st.Page("views/reports.py", title="Reports", icon=":material/description:"),
     ],
     "Reference": [st.Page("views/methods.py", title="Methods", icon=":material/menu_book:")],

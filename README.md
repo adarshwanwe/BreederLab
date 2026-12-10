@@ -1,4 +1,4 @@
-# BreederLab (v0.3.0)
+# BreederLab (v0.4.0)
 
 A locally run dashboard and statistical engine for analysing plant breeding
 field trials.
@@ -8,7 +8,8 @@ alpha lattice (intra-block ANOVA and REML; reproduces the AdarshAlphaLattice
 R package); residual diagnostics; genetic parameters (GCV, PCV, ECV, h², GA,
 GAM); genotypic, phenotypic and environmental correlations; path analysis;
 PCA; Mahalanobis D² with Tocher and Ward clustering; interactive plots;
-Excel and PDF reports covering all of the above.
+Excel and PDF reports covering all of the above; a publication figure catalogue
+(18 journal-quality figure styles exported as PNG/TIFF/PDF/SVG/EPS).
 
 **Scope limits:** single location, single season. Multi-environment (G×E,
 stability) analysis is not implemented.
@@ -72,7 +73,19 @@ and Plotly 7.2. The target is Python 3.11 or later.
    means, and path analysis (direct and indirect effects, residual, VIF).
 7. **Multivariate.** PCA (scree, biplot, loadings), D² with Tocher clusters
    and trait contributions, Ward clustering with a dendrogram.
-8. **Reports.** An Excel workbook (numeric values, sortable means, methods,
+8. **Figures.** A catalogue of publication figures in alternative styles:
+   correlation (corrplot circles, lower-triangle heatmap, genotypic-above /
+   phenotypic-below, lollipop with yield, scatter-plot matrix), PCA (scree,
+   biplot, biplot by group with 95% ellipses, biplot by cluster with hulls,
+   correlation circle, contributions, cos²), clustering (dendrogram, circular
+   dendrogram, clustered heatmap, cluster means, intra/inter-cluster
+   distances) and box plots by group. Choose a grouping column (e.g. mutagen
+   dose, parent): dose series such as "EMS 0.25% … Gamma 400 Gy" get one hue
+   per mutagen shaded by dose. Export at the exact journal column width
+   (85/120/175 mm or custom), 300–1200 dpi, fonts embedded as TrueType, with
+   the numbers behind each figure as CSV. Tick several figures and download
+   them as one ZIP.
+9. **Reports.** An Excel workbook (numeric values, sortable means, methods,
    provenance, change log) and a PDF report (methods, per-trait
    interpretation and tables, figures, appendix). Both include the genetic
    parameter, association and multivariate results, using the choices made
