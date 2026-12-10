@@ -141,7 +141,9 @@ def example_dataset(design: str, seed: int = 7) -> pd.DataFrame:
             g2 = sg * (rho * z + np.sqrt(1 - rho ** 2) * rng.normal(size=len(z)))
             blk = {k: rng.normal(0, sb) for k in key.unique()}
             df[tname] = mu_ + g2[gi] + key.map(blk).to_numpy() + rng.normal(0, se, len(df))
-        return df[["rep", "block", "genotype", "seed_yield", "plant_height", "pods_per_plant"]].round(2)
+        df = _example_groups(df, "genotype", gi)
+        return df[["rep", "block", "genotype", "treatment", "parent", "seed_yield", "plant_height",
+                   "pods_per_plant"]].round(2)
     if design == "rcbd":
         df, _ = simulate_rcbd(20, 3, mu=45, sigma2_g=30, sigma2_b=6, sigma2_e=8, seed=seed,
                               trait="grain_yield")
@@ -162,7 +164,23 @@ def example_dataset(design: str, seed: int = 7) -> pd.DataFrame:
     b = dict(zip(blocks, rng.normal(0, np.sqrt(10), len(blocks))))
     df["plant_height"] = [60 + g[e] + b[bl] + rng.normal(0, np.sqrt(6))
                           for e, bl in zip(df["entry"], df["block"])]
+    idx = {e: i for i, e in enumerate(entries)}
+    df = _example_groups(df, "entry", df["entry"].map(idx).to_numpy(), is_check=(df["type"] == "check").to_numpy())
     return df.round(2)
+
+
+def _example_groups(df: pd.DataFrame, entity: str, index, is_check=None) -> pd.DataFrame:
+    """Simulated grouping columns (one value per genotype) so the figure catalogue's group figures can be
+    shown on the examples. They carry no effect on the simulated traits."""
+    doses = np.array(["EMS 0.25%", "EMS 0.50%", "Gamma 300 Gy", "Gamma 400 Gy"])
+    parents = np.array(["Parent A", "Parent B"])
+    index = np.asarray(index)
+    df = df.copy()
+    df["treatment"] = doses[index % 4]
+    df["parent"] = parents[(index // 4) % 2]
+    if is_check is not None:
+        df.loc[is_check, ["treatment", "parent"]] = "Check"
+    return df
 
 
 _FORMULA_PREFIX = ("=", "+", "-", "@", "\t", "\r")
@@ -336,3 +354,52 @@ def report_extras(result: DesignResult, data: pd.DataFrame, design: str, spec, *
     except Exception as exc:
         out["notes"].append(f"Multivariate analysis not possible: {exc}")
     return out
+
+
+# ---------------------------------------------------------------- publication figures
+def group_columns(data: pd.DataFrame, entity: str, exclude: list[str]) -> list[str]:
+    """Columns usable for grouping genotypes in figures: one value per genotype (e.g. treatment,
+    mutagen dose, parent). Columns that vary within a genotype (plot-level) are not offered."""
+    out = []
+    for c in data.columns:
+        if c == entity or c in exclude:
+            continue
+        g = data[[entity, c]].dropna()
+        if g.empty:
+            continue
+        n_lv = g[c].nunique()
+        if 1 < n_lv <= 30 and (g.groupby(entity)[c].nunique() <= 1).all():
+            out.append(c)
+    return out
+
+
+def figure_data(result: DesignResult, data: pd.DataFrame, entity: str, cov, corr, mv: dict | None,
+                groups: list[str] | None = None, simulated: bool = False):
+    from breederlab.visualization.publication import FigureData
+
+    traits = list(corr.traits) if corr is not None else list(result.traits)
+    correlations = {}
+    if corr is not None:
+        n = corr.n_genotypes
+        correlations = {"phenotypic": (corr.rp, corr.rp_p, n), "genotypic": (corr.rg, None, n),
+                        "environmental": (corr.re, None, None), "adjusted means": (corr.means_r, corr.means_p, n)}
+    means = mv["means"] if mv else None
+    clusters = {}
+    if mv:
+        if "ward" in mv:
+            clusters["Ward"] = mv["ward"]
+        if "tocher" in mv:
+            clusters["Tocher"] = mv["tocher"]
+    gdf = None
+    if groups and means is not None:
+        g = data.dropna(subset=[entity]).copy()
+        g[entity] = g[entity].astype(str)
+        gdf = g.groupby(entity)[groups].first().reindex(means.index.astype(str))
+        gdf.index = means.index
+        # a column with one value among the genotypes drawn (e.g. entry type when only tests are shown)
+        gdf = gdf.loc[:, gdf.nunique(dropna=True) > 1]
+        if gdf.shape[1] == 0:
+            gdf = None
+    dep = next((t for t in traits if "yield" in t.lower() or t.upper().startswith("SYP")), traits[-1])
+    return FigureData(traits=traits, means=means, correlations=correlations, pca=mv["pca"] if mv else None,
+                      clusters=clusters, groups=gdf, dependent=dep, simulated=simulated)

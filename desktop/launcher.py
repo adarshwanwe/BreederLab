@@ -222,6 +222,24 @@ def selftest(logfile: Path) -> int:
         assert x[:2] == b"PK" and p[:4] == b"%PDF"
         return f"xlsx {len(x)} B, pdf {len(p)} B"
 
+    def figures():
+        # the catalogue must find its bundled font in the packaged program and embed it in vector output
+        from breederlab.services import analysis as svc
+        from breederlab.visualization import publication as pub
+
+        df = svc.example_dataset("alpha")
+        spec = svc.build_spec("alpha", genotype="genotype", replication="rep", block="block",
+                              traits=["seed_yield", "plant_height", "pods_per_plant"])
+        res = svc.run_analysis(df, "alpha", spec)
+        cov, corr = svc.association(df, "alpha", spec, res, list(res.traits))
+        mv = svc.multivariate(cov, res, list(res.traits))
+        fd = svc.figure_data(res, df, "genotype", cov, corr, mv, groups=["treatment", "parent"], simulated=True)
+        fig, _ = pub.render("pca_biplot_groups", fd, opts={"colour_by": "treatment", "shape_by": "parent"})
+        pdf, tif = pub.export(fig, "pdf"), pub.export(fig, "tiff", 300)
+        assert b"LiberationSans" in pdf or b"Arial" in pdf, "no embedded TrueType font"
+        assert tif[:2] in (b"II", b"MM")
+        return f"{len(pub.CATALOGUE)} figure types; fonts {pub.FONTS['Arial / Liberation Sans']}"
+
     def dashboard():
         from streamlit.testing.v1 import AppTest
 
@@ -239,7 +257,8 @@ def selftest(logfile: Path) -> int:
         next(b for b in at.button if b.label == "Load example").click().run()
         at.switch_page("views/design.py").run()
         next(b for b in at.button if b.label == "Run analysis").click().run()
-        for page in ("views/results.py", "views/plots.py", "views/reports.py", "views/methods.py"):
+        for page in ("views/results.py", "views/plots.py", "views/genetics.py", "views/association.py",
+                     "views/multivariate.py", "views/figures.py", "views/reports.py", "views/methods.py"):
             at.switch_page(page).run()
             assert not at.exception, (page, [e.value for e in at.exception])
         assert at.session_state["result"] is not None
@@ -259,7 +278,7 @@ def selftest(logfile: Path) -> int:
             proc.wait(timeout=20)
 
     for name, fn in (("engine", engine), ("reference value", reference_value), ("reports", reports),
-                     ("dashboard (headless)", dashboard), ("server", server)):
+                     ("publication figures", figures), ("dashboard (headless)", dashboard), ("server", server)):
         check(name, fn)
     lines.append("RESULT: " + ("OK" if ok else "FAILED"))
     logfile.write_text("\n".join(lines), encoding="utf-8")

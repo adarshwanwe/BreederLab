@@ -74,3 +74,28 @@ def pca(means: pd.DataFrame, scale: bool = True) -> PCAResult:
     return PCAResult(list(M.columns), list(M.index), scale, ev, ev / total, np.cumsum(ev) / total,
                      pd.DataFrame(V, index=M.columns, columns=pcs), pd.DataFrame(X @ V, index=M.index, columns=pcs),
                      tuple(flags))
+
+
+def trait_pc_correlations(means: pd.DataFrame, result: PCAResult) -> pd.DataFrame:
+    """Correlation of each trait with each component score (the 'correlation circle' coordinates).
+    For a standardised PCA this equals loading × √eigenvalue (FactoMineR var$coord)."""
+    M = means.loc[result.genotypes, result.traits].to_numpy(float)
+    S = result.scores.to_numpy(float)
+    Mc, Sc = M - M.mean(0), S - S.mean(0)
+    num = Mc.T @ Sc
+    den = np.sqrt((Mc ** 2).sum(0))[:, None] * np.sqrt((Sc ** 2).sum(0))[None, :]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        R = np.where(den > 0, num / den, 0.0)
+    return pd.DataFrame(R, index=result.traits, columns=result.scores.columns)
+
+
+def trait_contributions(result: PCAResult) -> pd.DataFrame:
+    """Contribution (%) of each trait to each component = 100 × loading² (each column sums to 100).
+    Equals FactoMineR var$contrib for standardised and unstandardised PCA."""
+    return 100 * result.loadings ** 2
+
+
+def trait_cos2(means: pd.DataFrame, result: PCAResult) -> pd.DataFrame:
+    """Quality of representation of each trait on each component = squared trait–PC correlation;
+    each row sums to 1 over all components."""
+    return trait_pc_correlations(means, result) ** 2
