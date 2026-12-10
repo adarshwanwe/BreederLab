@@ -5,7 +5,7 @@ render identically everywhere. They mirror docs/statistical_methods.md and
 the module docstrings.
 """
 
-from breederlab.experimental_designs import augmented_rcbd, rcbd
+from breederlab.experimental_designs import alpha_lattice, augmented_rcbd, rcbd
 
 METHODS = {
     "rcbd": {
@@ -68,7 +68,81 @@ METHODS = {
             "Searle, S.R. (1971). Linear Models. Wiley.",
         ],
     },
+    "alpha": {
+        "title": "Alpha lattice (resolvable incomplete block design)",
+        "model": "y_ijk = μ + ρ_j + β_k(j) + g_i + e_ijk   (incomplete blocks k nested in replications j)",
+        "effects": [
+            "Replications: fixed (intra-block ANOVA and BLUEs); random in the AdarshAlphaLattice / "
+            "agricolae PBIB.test REML model used for the default adjusted means and error variance.",
+            "Incomplete blocks within replications: fixed in the intra-block ANOVA; random in REML "
+            "(recovery of inter-block information).",
+            "Genotypes: fixed for F-tests and adjusted means (BLUEs); random for σ²g, BLUPs and heritability.",
+        ],
+        "formulas": [
+            "Intra-block ANOVA by least squares: Replication, Block(rep) ignoring genotypes, Genotype adjusted "
+            "for blocks, Error; and the reverse order for Block(rep) eliminating genotypes.",
+            "Default (AdarshAlphaLattice convention): adjusted means, their SE and the error variance σ²e from "
+            "REML with replications and blocks random, i.e. lme(y ~ genotype, random = ~1 | replication/block). "
+            "The genotype MS is the Wald F × σ²e. SE(m) is the mean SE of the adjusted means, SE(d) is the mean "
+            "pairwise SE, and CD = t(α/2, intra-block error df) × SE(d).",
+            "σ²g from REML with genotypes random (replications fixed, blocks random), and σ²p = σ²g + σ²e.",
+            "BLUEs (replications fixed, blocks random) and BLUPs with prediction error variances are also given.",
+            "Generalised heritability: Cullis et al. (2006) H² = 1 − v̄_BLUP/(2σ²g); Piepho & Möhring (2007) "
+            "H² = σ²g/(σ²g + v̄_BLUE/2).",
+            "Efficiency relative to RCBD = (2·MS_E(RCBD)/r) / v̄_BLUE.",
+            "REML: profile restricted likelihood, maximised numerically; boundary estimates (variance = 0) are "
+            "flagged. F-tests come from the least-squares intra-block ANOVA.",
+        ],
+        "assumptions": list(alpha_lattice.ASSUMPTIONS),
+        "references": [
+            "Patterson, H.D. & Williams, E.R. (1976). Biometrika 63: 83–92.",
+            "Patterson, H.D. & Thompson, R. (1971). Biometrika 58: 545–554.",
+            "Cullis, B.R., Smith, A.B. & Coombes, N.E. (2006). JABES 11: 381–393.",
+            "Piepho, H.-P. & Möhring, J. (2007). Genetics 177: 1881–1888.",
+            "de Mendiburu, F. agricolae: Statistical Procedures for Agricultural Research (PBIB.test).",
+            "Wanwe, A. AdarshAlphaLattice R package (github.com/adarshwanwe/AdarshAlphaLattice), the reference "
+            "implementation BreederLab is tested against.",
+        ],
+    },
 }
+
+GENETIC_PARAMETERS_TEXT = [
+    "GCV = 100·√σ²g/x̄, PCV = 100·√σ²p/x̄, ECV = 100·√σ²e/x̄ (Burton 1952; Burton & DeVane 1953).",
+    "Broad-sense heritability h² = σ²g/σ²p (Lush 1940; Hanson et al. 1956) on the basis stated in the table "
+    "(plot or entry mean).",
+    "Genetic advance GA = k·√σ²p·h² and GAM = 100·GA/x̄ (Johnson et al. 1955). k = 2.06 for 5% selection by "
+    "convention; other proportions use k = φ(z)/p. The exact finite-population value from normal order "
+    "statistics is available on request.",
+    "x̄ = grand mean (RCBD, alpha lattice), or the mean of adjusted test-entry means (augmented RCBD), i.e. the "
+    "population whose σ²g was estimated.",
+    "Classes: GCV/PCV <10% low, 10–20% moderate, >20% high (Sivasubramanian & Madhavamenon 1973); h² <30% low, "
+    "30–60% moderate, >60% high (Robinson et al. 1949); GAM <10% low, 10–20% moderate, >20% high (Johnson et al. 1955).",
+    "A negative σ²g is reported but used as 0 in GCV, h² and GA. If σ²p ≤ 0, nothing is computed for the trait.",
+]
+
+ASSOCIATION_TEXT = [
+    "Genotypic, phenotypic and environmental (co)variances come from a multivariate analysis of covariance "
+    "on plots with all selected traits observed (listwise): Σg = (M_G − M_E)/k, Σe = M_E, Σp = Σg + Σe, with "
+    "M = mean cross-product matrices of the genotype and error terms and k the exact EMS coefficient "
+    "(Searle 1961; Johnson, Robinson & Comstock 1955).",
+    "r_g = σg(ij)/√(σ²g(i)σ²g(j)), and likewise r_p and r_e. r_p is tested with t on n_g − 2 df. r_g has no exact "
+    "test and is reported without a p-value. |r_g| > 1 is flagged, never clipped.",
+    "Pearson correlations of adjusted genotype means are also given (test entries only in augmented designs).",
+    "Path analysis (Wright 1921; Dewey & Lu 1959): direct effects p solve R_xx·p = r_xy, indirect effect of x_i "
+    "via x_j = r_ij·p_j, residual = √(1 − Σ p_i·r_iy). It is refused for matrices that are not positive "
+    "definite or have |r| > 1. Multicollinearity (condition number > 30, VIF > 10) is flagged.",
+]
+
+MULTIVARIATE_TEXT = [
+    "PCA of adjusted genotype means, standardised (correlation matrix) by default; eigenvalues, % variance, "
+    "loadings, scores and biplot (Gabriel 1971). The largest loading of each component is made positive.",
+    "Mahalanobis D² between genotype means with the error dispersion matrix W (Mahalanobis 1936; Rao 1952). "
+    "Requires error df ≥ number of traits.",
+    "Tocher's clustering (Rao 1952): threshold θ = largest nearest-neighbour D²; a genotype joins a cluster while "
+    "the average intra-cluster D² stays ≤ θ. Intra- and inter-cluster D² are averages over pairs.",
+    "Ward's minimum-variance clustering (Ward 1963; = R hclust 'ward.D2') on standardised Euclidean distance or "
+    "on D. Trait contribution to divergence by Singh's (1981) ranking on Rao-transformed variables.",
+]
 
 DIAGNOSTICS_TEXT = [
     "Tukey's one-degree-of-freedom test for non-additivity: squared fitted values are added "

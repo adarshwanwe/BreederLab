@@ -20,3 +20,4 @@ class ReportContext:
     validation_flags: list = field(default_factory=list)
     is_example: bool = False
     author: str = ""
+    extras: dict = field(default_factory=dict)  # genetic parameters, correlations, path, multivariate

@@ -51,10 +51,21 @@ with left:
     ent_label = "Genotype column" if design == "rcbd" else "Entry column (checks and tests)"
     entity = st.selectbox(ent_label, cols, index=idx(cols, roles.get("entity") or guess(
         ["genotype", "entry", "geno", "line", "variety", "treatment", "trt", "mutant"])))
-    block = st.selectbox("Block / replication column", [c for c in cols if c != entity],
-                         index=idx([c for c in cols if c != entity], roles.get("block") or guess(
-                             ["block", "rep", "replication", "blk", "r"], exclude=(entity,))))
-    new = dict(roles, entity=entity, block=block)
+    if design == "alpha":
+        rep_opts = [c for c in cols if c != entity]
+        replication = st.selectbox("Replication column", rep_opts, index=idx(rep_opts, roles.get("replication") or guess(
+            ["rep", "replication", "r"], exclude=(entity,))))
+        blk_opts = [c for c in cols if c not in (entity, replication)]
+        block = st.selectbox("Incomplete-block column (within replication)", blk_opts,
+                             index=idx(blk_opts, roles.get("block") or guess(["block", "blk", "iblock", "b"],
+                                                                             exclude=(entity, replication))),
+                             help="Block labels may restart in every replication (B1, B2, … in each rep).")
+        new = dict(roles, entity=entity, block=block, replication=replication)
+    else:
+        block = st.selectbox("Block / replication column", [c for c in cols if c != entity],
+                             index=idx([c for c in cols if c != entity], roles.get("block") or guess(
+                                 ["block", "rep", "replication", "blk", "r"], exclude=(entity,))))
+        new = dict(roles, entity=entity, block=block)
     if design == "augmented":
         mode = st.radio("How are checks identified?", ["column", "list"], horizontal=True,
                         index=0 if roles.get("check_mode", "column") == "column" else 1,
@@ -117,6 +128,15 @@ if design == "augmented":
     c[3].metric("Plots", len(d))
     c[4].metric("Error df", max((n_blk - 1) * (nc - 1), 0),
                 help="(b − 1)(c − 1): error comes from the checks only.")
+elif design == "alpha":
+    rcol = spec.replication
+    nrep = d[rcol].nunique()
+    nib = (d[rcol].astype(str) + "::" + d[block].astype(str)).nunique()
+    c[0].metric("Genotypes", n_ent)
+    c[1].metric("Replications", nrep)
+    c[2].metric("Incomplete blocks", nib, help="Counted within replications.")
+    c[3].metric("Block size (typical)", int((d[rcol].astype(str) + "::" + d[block].astype(str)).value_counts().mode().iloc[0]))
+    c[4].metric("Plots", len(d))
 else:
     c[0].metric("Genotypes", n_ent)
     c[1].metric("Blocks", n_blk)
