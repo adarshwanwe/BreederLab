@@ -19,6 +19,11 @@ if str(APP) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
+import freshness  # noqa: E402
+
+if freshness.ensure_fresh("breederlab", ROOT / "breederlab", dependents=("state", "ui")):
+    st.cache_data.clear()  # cached results hold objects of the old classes
+
 import state  # noqa: E402
 import ui  # noqa: E402
 from breederlab import __version__  # noqa: E402
