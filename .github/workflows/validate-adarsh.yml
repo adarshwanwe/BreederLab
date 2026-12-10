@@ -1,0 +1,46 @@
+name: Validate against AdarshAlphaLattice
+
+# Runs Adarsh's published, student-validated R package on the alpha-lattice
+# reference datasets and checks that BreederLab reproduces its results.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install AdarshAlphaLattice and its dependencies
+        run: |
+          Rscript -e 'install.packages(c("agricolae","lme4","lmerTest","emmeans","readxl","jsonlite","remotes"))'
+          Rscript -e 'remotes::install_github("adarshwanwe/AdarshAlphaLattice", upgrade = "never")'
+
+      - name: Run AdarshAlphaLattice on the reference datasets
+        run: Rscript tests/r_reference/adarsh_reference.R "$RUNNER_TEMP/adarsh"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Compare BreederLab with AdarshAlphaLattice
+        env:
+          ADARSH_REF_DIR: ${{ runner.temp }}/adarsh
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest -q -rA tests/golden/test_adarsh_alpha_lattice.py
+
+      - name: Keep AdarshAlphaLattice outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adarsh-reference-outputs
+          path: ${{ runner.temp }}/adarsh/

@@ -146,3 +146,47 @@ for (nm in c("rcbd_balanced", "rcbd_missing")) {
 d <- read.csv(file.path(DATA, "aug_standard.csv"), stringsAsFactors = TRUE)
 write_json(diag_ref(d, lm(yield ~ block + entry, data = d), "block"),
            file.path(OUT, "diag_aug_standard.json"), auto_unbox = TRUE, digits = NA)
+
+# ------------------------------------------------------------ Alpha lattice
+emm_options(lmer.df = "asymptotic")
+ctrl <- lmerControl(optimizer = "bobyqa", optCtrl = list(rhoend = 1e-12, maxfun = 1e5))
+for (nm in c("alpha_complete", "alpha_missing")) {
+  d0 <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
+  d <- droplevels(d0[!is.na(d0$yield), ])  # a genotype with no data is not part of the analysis
+  d$rb <- interaction(d$rep, d$block, drop = TRUE)
+  a1 <- anova(lm(yield ~ rep + rb + genotype, data = d))
+  a2 <- anova(lm(yield ~ rep + genotype + rb, data = d))
+  a3 <- anova(lm(yield ~ rep + genotype, data = d))
+  intra <- lm(yield ~ rep + rep:block + genotype, data = d)
+  ei <- as.data.frame(emmeans(intra, "genotype", nesting = "block %in% rep"))
+  mr <- lmer(yield ~ rep + (1 | rb) + (1 | genotype), data = d, REML = TRUE, control = ctrl)
+  mf <- lmer(yield ~ rep + genotype + (1 | rb), data = d, REML = TRUE, control = ctrl)
+  vr <- as.data.frame(VarCorr(mr)); vf <- as.data.frame(VarCorr(mf))
+  ef <- emmeans(mf, "genotype")
+  efd <- as.data.frame(ef)
+  pf <- as.data.frame(pairs(ef, adjust = "none"))
+  vbar_blue <- mean(pf$SE^2)
+  # BLUP prediction error variances by Henderson's mixed model equations (independent of the V-based code)
+  X <- model.matrix(~ rep, d); Zb <- model.matrix(~ 0 + rb, d); Zg <- model.matrix(~ 0 + genotype, d)
+  s2g <- vr$vcov[vr$grp == "genotype"]; s2b <- vr$vcov[vr$grp == "rb"]; s2e <- vr$vcov[vr$grp == "Residual"]
+  Z <- cbind(Zb, Zg)
+  Ginv <- diag(c(rep(s2e / s2b, ncol(Zb)), rep(s2e / s2g, ncol(Zg))))
+  C <- rbind(cbind(crossprod(X), crossprod(X, Z)), cbind(crossprod(Z, X), crossprod(Z) + Ginv))
+  Ci <- solve(C)
+  idx <- (ncol(X) + ncol(Zb) + 1):ncol(C)
+  PEV <- s2e * Ci[idx, idx]
+  dd <- diag(PEV); m <- length(dd)
+  vbar_blup <- ((m - 1) * sum(dd) - (sum(PEV) - sum(dd))) / (m * (m - 1) / 2)
+  blup <- ranef(mr)$genotype
+  out <- list(
+    anova_rep_block_geno = anova_list(a1), anova_rep_geno_block = anova_list(a2),
+    mse_rcbd = a3["Residuals", "Mean Sq"], n_reps = nlevels(d$rep),
+    intra_means = data.frame(genotype = as.character(ei$genotype), mean = ei$emmean, se = ei$SE),
+    reml_random = list(genotype = s2g, block = s2b, residual = s2e),
+    reml_fixed = list(block = vf$vcov[vf$grp == "rb"], residual = vf$vcov[vf$grp == "Residual"]),
+    blue = data.frame(genotype = as.character(efd$genotype), mean = efd$emmean, se = efd$SE),
+    vbar_blue = vbar_blue, vbar_blup = vbar_blup,
+    blup = data.frame(genotype = rownames(blup), blup = blup[, 1]),
+    h2_cullis = 1 - vbar_blup / (2 * s2g), h2_pm = s2g / (s2g + vbar_blue / 2))
+  write_json(out, file.path(OUT, paste0(nm, ".json")), auto_unbox = TRUE, digits = NA)
+}

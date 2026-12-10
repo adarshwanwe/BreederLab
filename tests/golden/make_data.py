@@ -24,3 +24,9 @@ d, _ = simulate_augmented(4, 24, 5, seed=23)
 d = d.drop(index=d[(d.entry == "C2") & (d.block == "B03")].index).reset_index(drop=True)
 d.to_csv(OUT / "aug_missing_check.csv", index=False)
 print("written:", sorted(p.name for p in OUT.glob("*.csv")))
+
+from breederlab.simulation.synthetic import simulate_alpha_lattice  # noqa: E402
+
+simulate_alpha_lattice(24, 4, 3, seed=31)[0].to_csv(OUT / "alpha_complete.csv", index=False)
+simulate_alpha_lattice(30, 5, 2, missing=4, seed=32)[0].to_csv(OUT / "alpha_missing.csv", index=False)
+print("alpha lattice fixtures written")

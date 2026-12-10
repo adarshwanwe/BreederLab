@@ -165,3 +165,52 @@ def test_diagnostics_against_r(name, design):
     assert sw.p == pytest.approx(ref["shapiro_p"], rel=1e-5)
     assert bf.statistic == pytest.approx(ref["bf_f"], rel=1e-7)
     assert bf.p == pytest.approx(ref["bf_p"], rel=1e-6)
+
+
+# ------------------------------------------------------------ Alpha lattice
+from breederlab.experimental_designs.alpha_lattice import AlphaLatticeSpec, analyse_alpha_lattice  # noqa: E402
+
+ASPEC_AL = AlphaLatticeSpec(genotype="genotype", replication="rep", block="block", traits=["yield"])
+
+
+@pytest.mark.parametrize("name", ["alpha_complete", "alpha_missing"])
+def test_alpha_lattice_against_r(name):
+    data, ref = load(name)
+    tr = analyse_alpha_lattice(data, ASPEC_AL)["yield"]
+    t1, t2 = tr.anova
+    a1, a2 = ref_rows(ref["anova_rep_block_geno"]), ref_rows(ref["anova_rep_geno_block"])
+    # intra-block ANOVA, both orders (R lm/anova)
+    assert t1.row("Replication").ss == pytest.approx(a1["rep"]["ss"], rel=RTOL)
+    assert t1.row("Block within replication (ignoring genotypes)").ss == pytest.approx(a1["rb"]["ss"], rel=RTOL)
+    assert t1.row("Genotype (adjusted for blocks)").ss == pytest.approx(a1["genotype"]["ss"], rel=RTOL)
+    assert t1.row("Genotype (adjusted for blocks)").f == pytest.approx(a1["genotype"]["f"], rel=RTOL)
+    assert t1.row("Genotype (adjusted for blocks)").df == a1["genotype"]["df"]
+    assert t2.row("Genotype (ignoring blocks)").ss == pytest.approx(a2["genotype"]["ss"], rel=RTOL)
+    assert t2.row("Block within replication (eliminating genotypes)").ss == pytest.approx(a2["rb"]["ss"], rel=RTOL)
+    assert tr.error_ms == pytest.approx(a1["Residuals"]["ms"], rel=RTOL)
+    assert tr.error_df == a1["Residuals"]["df"]
+    assert tr.extra["ms_e_rcbd"] == pytest.approx(ref["mse_rcbd"], rel=RTOL)
+    m = tr.means.set_index("genotype")
+    # intra-block LS means (emmeans, blocks nested in reps)
+    im = pd.DataFrame(ref["intra_means"]).set_index("genotype")
+    np.testing.assert_allclose(m.loc[im.index, "intra_block_mean"], im["mean"], rtol=1e-9)
+    np.testing.assert_allclose(m.loc[im.index, "intra_block_se"], im["se"], rtol=1e-8)
+    # REML variance components (lme4), both models
+    vc = tr.variance_components[0]
+    rr = ref["reml_random"]
+    assert vc.sigma2_g == pytest.approx(rr["genotype"], rel=1e-5)
+    assert vc.sigma2_e == pytest.approx(rr["residual"], rel=1e-5)
+    assert tr.extra["sigma2_block"] == pytest.approx(rr["block"], rel=1e-5)
+    # BLUEs and SEs (emmeans on lmer, genotypes fixed, blocks random)
+    bl = pd.DataFrame(ref["blue"]).set_index("genotype")
+    np.testing.assert_allclose(m.loc[bl.index, "adjusted_mean"], bl["mean"], rtol=1e-6)
+    np.testing.assert_allclose(m.loc[bl.index, "se_mean"], bl["se"], rtol=1e-4)
+    # BLUPs (lme4 ranef) and heritabilities (PEV from Henderson's MME, computed in R)
+    bp = pd.DataFrame(ref["blup"]).set_index("genotype")
+    np.testing.assert_allclose(m.loc[bp.index, "blup"], bp["blup"], rtol=1e-4, atol=1e-5)
+    assert tr.extra["vbar_blue"] == pytest.approx(ref["vbar_blue"], rel=1e-4)
+    assert tr.extra["vbar_blup"] == pytest.approx(ref["vbar_blup"], rel=1e-4)
+    assert tr.extra["h2_cullis"] == pytest.approx(ref["h2_cullis"], rel=1e-4)
+    assert tr.extra["h2_piepho_mohring"] == pytest.approx(ref["h2_pm"], rel=1e-4)
+    assert tr.extra["efficiency_vs_rcbd"] == pytest.approx(
+        (2 * ref["mse_rcbd"] / ref["n_reps"]) / ref["vbar_blue"], rel=1e-4)
