@@ -154,7 +154,7 @@ font: SIL Open Font License 1.1). If you use it in published work, please cite i
 GitHub's "Cite this repository" button gives the reference from
 [CITATION.cff](CITATION.cff):
 
-> Ajay, W. A. (2026). *BreederLab: a statistical analysis platform for plant breeding
+> Wanwe, A. (2026). *BreederLab: a statistical analysis platform for plant breeding
 > field trials* (Version 0.4.0) [Computer software].
 > https://github.com/adarshwanwe/BreederLab
 
