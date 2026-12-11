@@ -48,7 +48,7 @@ st.write("")
 left, right = st.columns([1, 1], gap="large")
 with left:
     st.subheader("Columns")
-    ent_label = "Genotype column" if design == "rcbd" else "Entry column (checks and tests)"
+    ent_label = "Entry column (checks and tests)" if design == "augmented" else "Genotype column"
     entity = st.selectbox(ent_label, cols, index=idx(cols, roles.get("entity") or guess(
         ["genotype", "entry", "geno", "line", "variety", "treatment", "trt", "mutant"])))
     if design == "alpha":
