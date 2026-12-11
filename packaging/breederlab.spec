@@ -14,6 +14,8 @@ datas = [
     (str(ROOT / ".streamlit"), ".streamlit"),       # theme, upload limit
     (str(ROOT / "docs" / "statistical_methods.md"), "docs"),
     (str(ROOT / "docs" / "AUDIT.md"), "docs"),
+    (str(ROOT / "LICENSE"), "."),
+    (str(ROOT / "CITATION.cff"), "."),
     # bundled Liberation Sans (SIL OFL) for publication figures; read from disk at import
     (str(ROOT / "breederlab" / "visualization" / "fonts"), "breederlab/visualization/fonts"),
 ]

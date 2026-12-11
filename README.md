@@ -141,3 +141,15 @@ To regenerate the R reference values (requires R with jsonlite, emmeans, lme4 an
 python tests/golden/make_data.py
 Rscript tests/r_reference/reference.R
 ```
+
+## License and citation
+
+BreederLab is released under the [MIT License](LICENSE) (bundled Liberation Sans
+font: SIL Open Font License 1.1). If you use it in published work, please cite it;
+GitHub's "Cite this repository" button gives the reference from
+[CITATION.cff](CITATION.cff):
+
+> Ajay, W. A. (2026). *BreederLab: a statistical analysis platform for plant breeding
+> field trials* (Version 0.4.0) [Computer software].
+> https://github.com/adarshwanwe/BreederLab
+

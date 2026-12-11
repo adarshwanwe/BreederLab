@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use BreederLab in your research, please cite it as below."
+title: "BreederLab: a statistical analysis platform for plant breeding field trials"
+type: software
+authors:
+  - family-names: "Ajay"
+    given-names: "Wanwe Adarsh"
+    orcid: "https://orcid.org/0009-0006-3821-8517"
+    affiliation: "Centre of Pre-Breeding Research, ICRISAT, Patancheru, Hyderabad, India"
+version: "0.4.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/adarshwanwe/BreederLab"
+keywords:
+  - plant breeding
+  - augmented RCBD
+  - alpha lattice
+  - genetic parameters
+  - path analysis
+  - Streamlit
+abstract: >-
+  BreederLab analyses single-location plant breeding field trials (RCBD,
+  augmented RCBD, alpha lattice) without programming: ANOVA, adjusted means,
+  variance components, genetic parameters (GCV, PCV, h2, GA), genotypic and
+  phenotypic correlations, path analysis, PCA, Mahalanobis D2 with Tocher and
+  Ward clustering, publication figures, and Excel/PDF reports.
