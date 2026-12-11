@@ -1,5 +1,10 @@
 # BreederLab (v0.4.0)
 
+[![Open the app](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://breederlab-adarsh.streamlit.app/)
+
+**Use it online, nothing to install: https://breederlab-adarsh.streamlit.app/**
+(upload your trial file in any browser; the first visit after a quiet period takes about a minute to wake the app).
+
 A locally run dashboard and statistical engine for analysing plant breeding
 field trials.
 
