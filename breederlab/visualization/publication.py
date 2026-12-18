@@ -173,7 +173,8 @@ def _rc(style: Style) -> dict:
             "xtick.major.width": 0.6, "ytick.major.width": 0.6, "xtick.color": TEXT, "ytick.color": TEXT,
             "axes.labelcolor": TEXT, "text.color": TEXT, "pdf.fonttype": 42, "ps.fonttype": 42,
             "svg.fonttype": "none", "text.parse_math": False, "axes.spines.top": False,
-            "axes.spines.right": False, "legend.frameon": False, "figure.dpi": 100}
+            "axes.spines.right": False, "legend.frameon": False, "figure.dpi": 100,
+            "axes.grid": False}  # grids are switched on per figure where they help reading
 
 
 def _new(style: Style, aspect: float, height_in: float | None = None) -> Figure:
@@ -330,7 +331,7 @@ def corr_triangle(data, style, opts):
             ax.add_patch(Rectangle((j - .5, i - .5), 1, 1, fc=c, ec="white", lw=1.0))
             lab = f"{r:.2f}" + ("\n" + stars(P.iat[i, j]) if P is not None and stars(P.iat[i, j]) else "")
             ax.text(j, i, lab, ha="center", va="center", fontsize=style.font_pt - 2, color=_ink_on(c),
-                    linespacing=0.85)
+                    linespacing=1.05)
     ax.set_xlim(-.5, k - 1.5)
     ax.set_ylim(k - .5, .5)
     ax.set_aspect("equal")
@@ -369,7 +370,6 @@ def corr_split(data, style, opts):
             if abs(r) > 1:
                 lab += "†"
             ax.text(j, i, lab, ha="center", va="center", fontsize=style.font_pt - 2, color=_ink_on(c))
-    ax.plot([-.5, k - .5], [-.5, k - .5], color=TEXT, lw=0.8)
     ax.set_xlim(-.5, k - .5)
     ax.set_ylim(k - .5, -.5)
     ax.set_aspect("equal")

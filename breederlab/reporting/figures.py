@@ -116,7 +116,11 @@ def biplot_png(scores: pd.DataFrame, loadings: pd.DataFrame, pct, groups=None) -
     for t in loadings.index:
         x, y = loadings.loc[t].iloc[0] * sc, loadings.loc[t].iloc[1] * sc
         ax.annotate("", xy=(x, y), xytext=(0, 0), arrowprops=dict(arrowstyle="->", color="#555555", lw=0.9))
-        ax.text(x * 1.08, y * 1.08, str(t), fontsize=7, color=TEXT)
+        ax.text(x * 1.08, y * 1.08, str(t), fontsize=7, color=TEXT, clip_on=True)
+    # annotations do not enter autoscaling: include the arrow tips (and their labels) in the view
+    tips = loadings.iloc[:, :2].to_numpy() * sc * 1.15
+    ax.update_datalim(tips)
+    ax.autoscale_view()
     ax.axhline(0, color="#cccccc", lw=0.6)
     ax.axvline(0, color="#cccccc", lw=0.6)
     ax.set_xlabel(f"PC1 ({100 * pct[0]:.1f}%)")

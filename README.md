@@ -8,6 +8,21 @@
 A locally run dashboard and statistical engine for analysing plant breeding
 field trials.
 
+## What you get
+
+Real output from BreederLab (simulated trial, hence the stamp). **[See the full gallery →](docs/gallery/README.md)**: all 18 figure styles, PDF report pages and app screenshots.
+
+<p>
+<img src="docs/gallery/figures/corr_split.png" width="32%" alt="Genotypic and phenotypic correlations">
+<img src="docs/gallery/figures/pca_biplot_clusters.png" width="32%" alt="PCA biplot with clusters">
+<img src="docs/gallery/figures/cluster_heatmap.png" width="32%" alt="Clustered heatmap">
+</p>
+<p>
+<img src="docs/gallery/figures/corr_mixed.png" width="32%" alt="Correlation matrix (corrplot style)">
+<img src="docs/gallery/figures/dendro_circular.png" width="32%" alt="Circular dendrogram">
+<img src="docs/gallery/report_anova.png" width="32%" alt="PDF report: ANOVA page">
+</p>
+
 **Implemented:** data upload and validation; RCBD; augmented RCBD (Federer);
 alpha lattice (intra-block ANOVA and REML; reproduces the AdarshAlphaLattice
 R package); residual diagnostics; genetic parameters (GCV, PCV, ECV, h², GA,

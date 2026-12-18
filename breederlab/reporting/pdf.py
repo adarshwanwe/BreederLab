@@ -92,14 +92,45 @@ def _fmt(v, col=""):
     return str(v)
 
 
+def _auto_widths(header: list[str], cells: list[list[str]]) -> list[float]:
+    """Column widths from the content, so numbers never wrap mid-number.
+
+    Each column needs its widest cell (whole) and its longest header word; long free text
+    (over 36 characters) may wrap. Spare room is shared out in proportion; if the table is too
+    wide, wrappable text columns give way first, then all columns shrink in proportion."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    pad = 6.5  # left + right padding + a little slack, points
+    need, flex = [], []
+    for j, h in enumerate(header):
+        words = [w for w in str(h).split() if w] or [""]
+        hw = max(stringWidth(w, "DejaVu-Bold", 7.2) for w in words)
+        col = [c[j] for c in cells]
+        long = [x for x in col if len(x) > 36]
+        cw = max([stringWidth(x, "DejaVu", 7.2) for x in col if len(x) <= 36] or [0.0])
+        if long:  # wrappable text: ask for a reasonable line, not the whole text
+            cw = max(cw, min(max(stringWidth(x, "DejaVu", 7.2) for x in long), 0.38 * WIDTH))
+        need.append(max(hw, cw) + pad)
+        flex.append(bool(long))
+    total = sum(need)
+    if total <= WIDTH:
+        return [w * WIDTH / total for w in need]
+    over = total - WIDTH
+    room = sum(w - 0.12 * WIDTH for w, f in zip(need, flex) if f and w > 0.12 * WIDTH)
+    if room >= over:
+        return [w - (w - 0.12 * WIDTH) * over / room if f and w > 0.12 * WIDTH else w for w, f in zip(need, flex)]
+    return [w * WIDTH / total for w in need]
+
+
 def _table(df: pd.DataFrame, col_widths=None, max_rows=None) -> Table:
     df = df if max_rows is None else df.head(max_rows)
-    data = [[Paragraph(esc(c), S["cellb"]) for c in df.columns]]
-    for rec in df.itertuples(index=False):
-        data.append([Paragraph(_indent(esc(_fmt(v, str(c)))), S["cell"]) for v, c in zip(rec, df.columns)])
-    if col_widths is None and len(df.columns) >= 4:
-        first = 0.30 * WIDTH
-        col_widths = [first] + [(WIDTH - first) / (len(df.columns) - 1)] * (len(df.columns) - 1)
+    header = [str(c) for c in df.columns]
+    cells = [[_fmt(v, str(c)) for v, c in zip(rec, df.columns)] for rec in df.itertuples(index=False)]
+    data = [[Paragraph(esc(c), S["cellb"]) for c in header]]
+    for row in cells:
+        data.append([Paragraph(_indent(esc(x)), S["cell"]) for x in row])
+    if col_widths is None and len(df.columns) >= 2:
+        col_widths = _auto_widths(header, cells)
     t = Table(data, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), HEADBG),

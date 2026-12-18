@@ -151,3 +151,52 @@ def test_reports_include_multitrait_sections(design):
     col = hdr.index("h² (broad sense)") + 1
     vals = [ws.cell(r, col).value for r in range(5, 5 + len(traits))]
     assert vals == pytest.approx(list(ex["gp"]["table"]["h² (broad sense)"]))
+
+
+def test_pdf_table_columns_fit_numbers_without_wrapping():
+    """Regression: the trait summary used a fixed 30 % first column, squeezing numbers onto two
+    lines ("42.391 / 5", "<0.00 / 01")."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    from breederlab.reporting.pdf import WIDTH, _auto_widths, _fmt
+
+    df = svc.example_dataset("alpha")
+    spec = svc.build_spec("alpha", genotype="genotype", replication="rep", block="block",
+                          traits=["seed_yield", "plant_height", "pods_per_plant"])
+    summ = svc.trait_summary(svc.run_analysis(df, "alpha", spec))
+    header = [str(c) for c in summ.columns]
+    cells = [[_fmt(v, c) for v, c in zip(r, header)] for r in summ.itertuples(index=False)]
+    widths = _auto_widths(header, cells)
+    assert sum(widths) == pytest.approx(WIDTH)
+    for j, w in enumerate(widths):
+        widest = max(stringWidth(row[j], "DejaVu", 7.2) for row in cells)
+        assert widest + 6 <= w, (header[j], widest, w)
+
+
+def test_report_biplot_shows_every_trait_arrow():
+    """Regression: arrows longer than the score cloud were cut off and their labels drawn outside the chart."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from breederlab.reporting import figures as F
+
+    rng = np.random.default_rng(0)
+    scores = pd.DataFrame(rng.normal(0, 1, (30, 2)), columns=["PC1", "PC2"])
+    loadings = pd.DataFrame([[0.1, 0.9], [0.9, 0.1], [-0.2, 0.95]], index=["A", "B", "C"], columns=["PC1", "PC2"])
+    captured = {}
+    orig = F._png
+
+    def grab(fig):
+        captured["ax"] = fig.axes[0]
+        return orig(fig)
+
+    F._png = grab
+    try:
+        F.biplot_png(scores, loadings, [0.5, 0.3])
+    finally:
+        F._png = orig
+    ax = captured["ax"]
+    (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+    sc = 0.85 * np.abs(scores.to_numpy()).max() / np.abs(loadings.to_numpy()).max()
+    for x, y in loadings.to_numpy() * sc * 1.08:  # every label position is inside the axes
+        assert x0 <= x <= x1 and y0 <= y <= y1
