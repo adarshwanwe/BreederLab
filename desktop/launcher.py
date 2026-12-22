@@ -194,6 +194,9 @@ def selftest(logfile: Path) -> int:
         a = svc.run_analysis(svc.example_dataset("augmented"), "augmented",
                              svc.build_spec("augmented", entry="entry", block="block", entry_type="type",
                                             traits=["seed_yield_per_plant"]))
+        c = svc.run_analysis(svc.example_dataset("crd"), "crd",
+                             svc.build_spec("crd", genotype="genotype", traits=["shoot_length"]))
+        assert c["shoot_length"].error_df == 36
         assert r["grain_yield"].error_df == 38 and a["seed_yield_per_plant"].error_df == 10
         return f"RCBD MSE={r['grain_yield'].error_ms:.4f}"
 

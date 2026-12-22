@@ -17,7 +17,10 @@ from breederlab.visualization import plots
 
 def _run(design):
     df = svc.example_dataset(design)
-    if design == "rcbd":
+    if design == "crd":
+        spec = svc.build_spec("crd", genotype="genotype", replication="replication",
+                              traits=["shoot_length", "root_length", "seedling_dry_weight"])
+    elif design == "rcbd":
         spec = svc.build_spec("rcbd", genotype="genotype", block="block",
                               traits=["grain_yield", "plant_height", "days_to_flowering"])
     else:
@@ -26,7 +29,7 @@ def _run(design):
     return df, spec, svc.run_analysis(df, design, spec)
 
 
-@pytest.fixture(scope="module", params=["rcbd", "augmented"])
+@pytest.fixture(scope="module", params=["crd", "rcbd", "augmented"])
 def run(request):
     return request.param, *_run(request.param)
 
@@ -43,7 +46,7 @@ def test_summary_values_come_from_engine(run):
     for t, tr in res.traits.items():
         assert s.loc[t, "MS error"] == tr.error_ms
         assert s.loc[t, "σ²g"] == tr.variance_components[0].sigma2_g
-        assert s.loc[t, "F (genotypes)"] == tr.anova[0].rows[1].f
+        assert s.loc[t, "F (genotypes)"] == tr.anova[0].rows[0 if design == "crd" else 1].f
 
 
 def test_spec_key_stable(run):
@@ -56,7 +59,8 @@ def test_figures_build(run):
     tr = res[spec.traits[0]]
     figs = [plots.ranking_figure(tr, design), plots.ranking_figure(tr, design, top_n=10),
             plots.distribution_figure(df, spec.traits[0]),
-            plots.by_block_figure(df, spec.traits[0], "block", "type" if design == "augmented" else None),
+            plots.by_block_figure(df, spec.traits[0], "genotype" if design == "crd" else "block",
+                                  "type" if design == "augmented" else None),
             plots.residual_figures(tr), plots.variance_components_figure(res)]
     if design == "augmented":
         figs.append(plots.block_effects_figure(tr))
@@ -111,7 +115,7 @@ def test_interpretation_is_conditional_on_alpha(run):
     design, df, spec, res = run
     ctx = ReportContext("p", design, res, df)
     lines = interpretation(ctx, spec.traits[0])
-    row = res[spec.traits[0]].anova[0].rows[1]
+    row = res[spec.traits[0]].anova[0].rows[0 if design == "crd" else 1]
     expect = "not statistically significant" if row.p >= 0.05 else "statistically significant"
     assert any(expect in ln for ln in lines)
     assert not any("prove" in ln.lower() for ln in lines)

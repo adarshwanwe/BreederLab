@@ -15,6 +15,7 @@ import json, numpy as np
 from breederlab.services import analysis as svc
 out = {}
 for design, spec in (
+    ("crd", dict(genotype="genotype", replication="replication", traits=["shoot_length"])),
     ("rcbd", dict(genotype="genotype", block="block", traits=["grain_yield", "plant_height"])),
     ("augmented", dict(entry="entry", block="block", entry_type="type", traits=["seed_yield_per_plant"]))):
     df = svc.example_dataset(design)

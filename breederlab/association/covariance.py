@@ -19,6 +19,7 @@ diagonals of Sigma_g, Sigma_e and Sigma_p equal the ANOVA variance components of
 each trait on the same rows.
 
 Genotype term per design
+    CRD             Genotype (the only term)
     RCBD            Genotype after Block
     Augmented RCBD  Test entries, after Block, checks and test-vs-check (tests random)
     Alpha lattice   Genotype after Replication and Block(rep) (intra-block analysis;
@@ -56,6 +57,10 @@ class CovarianceAnalysis:
 
 
 def _design_terms(design: str, d: pd.DataFrame, spec):
+    if design == "crd":
+        gc, _ = base.encode(d[spec.genotype])
+        G = indicator_matrix(gc, gc.max() + 1)
+        return [("Genotype", G)], "Genotype", G, "CRD: between and within genotypes"
     if design == "rcbd":
         gc, _ = base.encode(d[spec.genotype])
         bc, _ = base.encode(d[spec.block])
@@ -88,7 +93,7 @@ def _design_terms(design: str, d: pd.DataFrame, spec):
 
 
 def _factor_cols(design: str, spec) -> list[str]:
-    cols = {"rcbd": ["genotype", "block"], "augmented": ["entry", "block", "entry_type"],
+    cols = {"crd": ["genotype"], "rcbd": ["genotype", "block"], "augmented": ["entry", "block", "entry_type"],
             "alpha": ["genotype", "replication", "block"]}[design]
     return [getattr(spec, c) for c in cols if getattr(spec, c, None)]
 

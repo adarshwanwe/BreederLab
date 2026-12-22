@@ -13,7 +13,10 @@ informative plots (Shapiro & Wilk 1965). Unreplicated test entries in an
 augmented design have leverage 1 and are excluded automatically.
 
 Brown-Forsythe test of equal residual variance across blocks: Levene's test
-with median centring (Brown & Forsythe 1974).
+with median centring (Brown & Forsythe 1974). A CRD has no blocks, so there the
+groups are the genotypes, and only genotypes with at least 3 plots are used: with 2
+plots both absolute deviations from the median are always equal, so the test would
+see no within-group variation and reject every time.
 
 All three are screening tools. With few error df they have low power, and
 "not significant" does not show that an assumption holds.
@@ -65,17 +68,20 @@ def shapiro_wilk(studentized: pd.Series) -> TestResult | None:
     return TestResult("Shapiro-Wilk (studentized residuals)", float(w), "-", float(p), len(x), note)
 
 
-def brown_forsythe(residuals: pd.Series, groups: pd.Series) -> TestResult | None:
+def brown_forsythe(residuals: pd.Series, groups: pd.Series, across: str = "blocks",
+                   min_size: int = 2) -> TestResult | None:
     ok = residuals.notna()
-    samples = [g.to_numpy() for _, g in residuals[ok].groupby(groups[ok]) if len(g) >= 2]
+    samples = [g.to_numpy() for _, g in residuals[ok].groupby(groups[ok]) if len(g) >= min_size]
     if len(samples) < 2:
         return None
     stat, p = stats.levene(*samples, center="median")
     n = sum(len(s) for s in samples)
-    return TestResult("Brown-Forsythe (equal variance across blocks)", float(stat),
+    return TestResult(f"Brown-Forsythe (equal variance across {across})", float(stat),
                       f"{len(samples) - 1}, {n - len(samples)}", float(p), n)
 
 
-def residual_diagnostics(resid: pd.DataFrame, group_col: str = "block") -> list[TestResult]:
-    out = [shapiro_wilk(resid["studentized"]), brown_forsythe(resid["residual"], resid[group_col])]
+def residual_diagnostics(resid: pd.DataFrame) -> list[TestResult]:
+    bf = (brown_forsythe(resid["residual"], resid["block"]) if "block" in resid else
+          brown_forsythe(resid["residual"], resid["genotype"], across="genotypes", min_size=3))
+    out = [shapiro_wilk(resid["studentized"]), bf]
     return [t for t in out if t is not None]

@@ -1,7 +1,8 @@
-# BreederLab — statistical methods (engine v0.4.0)
+# BreederLab — statistical methods (engine v0.5.0)
 
 This document covers what is implemented and tested so far: the
-least-squares engine, the **RCBD**, and the **augmented RCBD**. Each
+least-squares engine, the **CRD**, the **RCBD** (also called RBD), the
+**augmented RCBD** and the **alpha lattice**. Each
 formula below is implemented in the module named, and the tests listed
 check it.
 
@@ -38,7 +39,51 @@ is not estimable is reported as NaN, never as a number.
 
 ---
 
-## 2. RCBD — `experimental_designs/rcbd.py`
+## 2. CRD — `experimental_designs/crd.py`
+
+**Layout.** g genotypes allotted completely at random to N homogeneous units
+(pots, plates, plots). Genotype i has rᵢ units; the rᵢ may differ. There are no
+blocks. A replication or pot number is optional: it is used only to detect
+duplicated rows and never enters the model. If the replications were field
+blocks, the design is an RCBD (section 3).
+
+**Model.** yᵢⱼ = μ + gᵢ + eᵢⱼ, with eᵢⱼ ~ iid N(0, σ²ₑ). Genotypes are fixed for
+the ANOVA, means and CD, and random for variance components.
+
+| Source | df | E(MS), genotype random |
+|---|---|---|
+| Genotype | g − 1 | σ²ₑ + kσ²g |
+| Error | N − g | σ²ₑ |
+| Total | N − 1 | |
+
+F(Genotype) = MS_G/MS_E on (g − 1, N − g) df, and
+k = (N − Σrᵢ²/N)/(g − 1), which is r with equal replication.
+
+**Variance components.** σ²ₑ = MS_E; σ²g = (MS_G − MS_E)/k; σ²p = σ²g + σ²ₑ (plot
+basis) or σ²g + σ²ₑ/r (entry-mean basis; harmonic-mean r if unequal). A negative
+σ²g is reported unaltered and flagged.
+
+**Means.** SE(mᵢ) = √(MS_E/rᵢ), SE(d) = √(MS_E(1/rᵢ + 1/rⱼ)) = √(2MS_E/r) with
+equal replication, CD = t(α/2, N − g)·SE(d), CV% = 100√MS_E / grand mean. With
+unequal replication the mean, minimum and maximum SE(d) and CD are tabulated.
+
+**Diagnostics.** Shapiro–Wilk as for the other designs. Brown–Forsythe compares
+genotypes instead of blocks and uses only genotypes with rᵢ ≥ 3: with two units
+both absolute deviations from the median are equal, so the statistic is
+meaningless. Tukey's non-additivity test needs two factors and does not apply.
+
+**Tests.**
+- Exact rational hand calculation, equal and unequal replication.
+- R `lm`/`anova`, `emmeans` (means, SEs and every pairwise SE), `rstandard`,
+  `shapiro.test`, `car::leveneTest`; `lme4` REML when balanced and positive;
+  `manova` for the multi-trait analysis.
+- SS_E(CRD) = SS_E(RCBD) + SS_Block on the same table.
+- Monte Carlo unbiasedness of σ²g and σ²ₑ and nominal 5% size of the F-test, equal
+  and unequal replication.
+
+---
+
+## 3. RCBD (RBD) — `experimental_designs/rcbd.py`
 
 **Model.** yᵢⱼ = μ + gᵢ + bⱼ + eᵢⱼ, with eᵢⱼ ~ iid N(0, σ²ₑ).
 
@@ -92,7 +137,7 @@ Randomisation within blocks. Single-environment σ²g includes σ²GE.
 
 ---
 
-## 3. Augmented RCBD — `experimental_designs/augmented_rcbd.py`
+## 4. Augmented RCBD — `experimental_designs/augmented_rcbd.py`
 
 **Layout.** b blocks. c checks, each once in every block. t tests, each
 once in total.
@@ -183,7 +228,7 @@ In all three, σ²p = σ²g + σ²ₑ (single-plot basis).
 
 ---
 
-## 4. Numerical and reporting safeguards (added after the v0.2.1 audit; see AUDIT.md)
+## 5. Numerical and reporting safeguards (added after the v0.2.1 audit; see AUDIT.md)
 
 * **Rounding floor.** Any sum of squares ≤ n(10³ ε max|y|)² is set to exactly 0, where
   ε = 2.2·10⁻¹⁶. If the residual SS is at this floor, the trait is flagged
@@ -202,7 +247,7 @@ In all three, σ²p = σ²g + σ²ₑ (single-plot basis).
   interpretation uses Block (eliminating treatments/genotypes).
 * **Estimability** is checked for all LS means in one batch (X⁺X formed once).
 
-## 5. Alpha lattice — `experimental_designs/alpha_lattice.py`, `statistical_analysis/reml.py`
+## 6. Alpha lattice — `experimental_designs/alpha_lattice.py`, `statistical_analysis/reml.py`
 
 Resolvable incomplete-block design: r replications, each split into incomplete blocks;
 every genotype once per replication. Single location.
@@ -224,7 +269,7 @@ every genotype once per replication. Single location.
   optimises further and reaches an equal or higher REML likelihood).
 * Alternatives offered: REML residual σ²e, entry-mean basis, and intra-block ANOVA (exact k).
 
-## 6. Genetic parameters — `genetic_parameters/variability.py`
+## 7. Genetic parameters — `genetic_parameters/variability.py`
 
 From the selected variance-component row (default: first listed for the design), using its
 σ²g, σ²e and σ²p, whose basis (single plot or entry mean) is stated in the table;
@@ -235,10 +280,10 @@ x̄ is the trial mean (augmented: mean of adjusted test means). Classes: GCV, PC
 moderate 10–20, high > 20; h² low < 0.30, moderate 0.30–0.60, high > 0.60. Not computed when σ²p ≤ 0 or
 x̄ ≤ 0; a negative σ²g is reported as estimated and set to 0 only with a flag.
 
-## 7. Association — `association/`
+## 8. Association — `association/`
 
 Multivariate analysis of covariance with the same model and term order as the univariate
-analysis (RCBD: Genotype after Block; augmented: Test after Block, Check, Test vs check; alpha:
+analysis (CRD: Genotype; RCBD: Genotype after Block; augmented: Test after Block, Check, Test vs check; alpha:
 Genotype after Rep and Block(Rep)), on plots complete for all selected traits (listwise; flagged).
 Mean cross-product matrices M_G and M_E; Σg = (M_G − M_E)/k with the same exact k; Σp = Σg + Σe.
 r_g, r_p, r_e from these; |r_g| > 1 is flagged, not truncated; r_p tested by t on n_g − 2 df; no
@@ -247,7 +292,7 @@ Path analysis (Dewey & Lu 1959): p = R_xx⁻¹ r_xy, indirect effects r_ij p_j, 
 Refused when R_xx is not positive definite or R² > 1; flagged when the condition number > 30 or
 VIF > 10, or when a direct effect exceeds 1.
 
-## 8. Multivariate — `multivariate/`
+## 9. Multivariate — `multivariate/`
 
 PCA of adjusted genotype means by SVD (standardised by default); signs fixed so the largest
 |loading| of each PC is positive. Mahalanobis D² between genotype means with the error covariance
@@ -257,7 +302,7 @@ stays ≤ θ. Ward (scipy, = R hclust ward.D2) on standardised Euclidean distanc
 Trait contribution (Singh 1981): the share of genotype pairs for which each trait ranks first in
 the transformed differences.
 
-## 9. Quantities drawn in the publication figures — `multivariate/pca.py`, `visualization/publication.py`
+## 10. Quantities drawn in the publication figures — `multivariate/pca.py`, `visualization/publication.py`
 
 * Trait–component correlation (correlation circle) = Pearson correlation of the trait means with the
   component scores; for a standardised PCA this equals loading × √eigenvalue (FactoMineR `var$coord`).
@@ -275,7 +320,7 @@ the transformed differences.
   cluster means across clusters, label = cluster mean.
 * Scatter-plot matrix: r and its t-test (n − 2 df) are computed from the plotted genotype means.
 
-## 10. Not implemented
+## 11. Not implemented
 
 Multi-environment trials (G×E, stability), row–column designs, spatial models, marker-based
 analyses (GWAS, genomic prediction).

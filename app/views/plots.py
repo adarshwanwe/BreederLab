@@ -37,9 +37,12 @@ with t1:
                + (" Checks are always shown." if design == "augmented" else ""))
 with t2:
     st.plotly_chart(plots.distribution_figure(data, trait), config=cfg, width="stretch")
-    st.plotly_chart(plots.by_block_figure(data, trait, roles["block"],
-                                          roles.get("entry_type") if design == "augmented" else None),
-                    config=cfg, width="stretch")
+    if design == "crd":
+        by = plots.by_block_figure(data, trait, roles["entity"], what="genotype")
+    else:
+        by = plots.by_block_figure(data, trait, roles["block"],
+                                   roles.get("entry_type") if design == "augmented" else None)
+    st.plotly_chart(by, config=cfg, width="stretch")
     if design == "augmented":
         st.plotly_chart(plots.block_effects_figure(tr), config=cfg, width="stretch")
 with t3:

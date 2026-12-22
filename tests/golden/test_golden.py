@@ -17,7 +17,9 @@ import pytest
 from conftest import r_reference_available
 
 from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
+from breederlab.experimental_designs.crd import CRDSpec, analyse_crd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
+from breederlab.statistical_analysis.diagnostics import residual_diagnostics
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent.parent
@@ -31,6 +33,48 @@ def load(name):
 
 def ref_rows(rows):
     return {r["source"]: r for r in rows}
+
+
+# ------------------------------------------------------------------- CRD
+@pytest.mark.parametrize("name", ["crd_balanced", "crd_unequal", "crd_lowvar"])
+def test_crd_against_r(name):
+    data, ref = load(name)
+    res = analyse_crd(data, CRDSpec(genotype="genotype", replication="replication", traits=["yield"]))["yield"]
+    a, tab = ref_rows(ref["anova"]), res.anova[0]
+    assert tab.row("Genotype").ss == pytest.approx(a["genotype"]["ss"], rel=RTOL)
+    assert tab.row("Genotype").df == a["genotype"]["df"]
+    assert tab.row("Genotype").f == pytest.approx(a["genotype"]["f"], rel=RTOL)
+    assert tab.row("Genotype").p == pytest.approx(ref["p"], rel=1e-7)
+    assert tab.row("Error").ss == pytest.approx(a["Residuals"]["ss"], rel=RTOL)
+    assert res.error_df == ref["df_error"]
+    assert res.cv_percent == pytest.approx(ref["cv"], rel=RTOL)
+    # means and every pairwise SE (emmeans)
+    lsm = pd.DataFrame(ref["ls_means"]).set_index("genotype")
+    ours = res.means.set_index("genotype")
+    np.testing.assert_allclose(ours.loc[lsm.index, "ls_mean"], lsm["ls_mean"], rtol=RTOL)
+    np.testing.assert_allclose(ours.loc[lsm.index, "se_mean"], lsm["se"], rtol=1e-8)
+    pairs, sp = pd.DataFrame(ref["pairs"]), res.extra["se_d_pairs"]
+    look = {frozenset((x, y)): s for x, y, s in zip(sp.g1, sp.g2, sp.se_d)}
+    np.testing.assert_allclose([look[frozenset((x, y))] for x, y in zip(pairs.a, pairs.b)], pairs.se, rtol=1e-8)
+    se = res.standard_errors
+    np.testing.assert_allclose(se["cd"], ref["t05"] * se["se_d"], rtol=1e-9)
+    assert se["se_d"].iloc[0] == pytest.approx(pairs.se.mean(), rel=1e-8)
+    # variance components
+    vc = res.variance_components[0]
+    assert vc.ems_coefficient == pytest.approx(ref["k"], rel=RTOL)
+    assert vc.sigma2_g == pytest.approx(ref["sigma2_g_anova"], rel=1e-8)
+    if res.extra["balanced"] and ref["sigma2_g_anova"] > 0:
+        assert vc.sigma2_g == pytest.approx(ref["sigma2_g_reml"], rel=1e-5)
+        assert vc.sigma2_e == pytest.approx(ref["sigma2_e_reml"], rel=1e-5)
+    # diagnostics
+    rf = res.extra["residuals"]
+    r_stud = np.array([np.nan if v in ("NA", "NaN", None) else v for v in ref["studentized"]], float)
+    ok = rf["informative"].to_numpy()
+    np.testing.assert_allclose(rf["studentized"].to_numpy()[ok], r_stud[ok], rtol=1e-7, atol=1e-12)
+    sw, bf = residual_diagnostics(rf)
+    assert (sw.statistic, sw.p) == (pytest.approx(ref["shapiro_w"], rel=1e-7), pytest.approx(ref["shapiro_p"], rel=1e-5))
+    assert (bf.statistic, bf.p) == (pytest.approx(ref["bf_f"], rel=1e-7), pytest.approx(ref["bf_p"], rel=1e-6))
+    assert "genotypes" in bf.name
 
 
 # ------------------------------------------------------------------ RCBD
@@ -140,8 +184,6 @@ def test_r_fixtures_reproducible(tmp_path):
 
 
 # ------------------------------------------------------------ Diagnostics
-from breederlab.statistical_analysis.diagnostics import residual_diagnostics  # noqa: E402
-
 
 @pytest.mark.parametrize("name, design", [("rcbd_balanced", "rcbd"), ("rcbd_missing", "rcbd"),
                                           ("aug_standard", "aug")])
@@ -225,6 +267,8 @@ from breederlab.multivariate import divergence as dv  # noqa: E402
 from breederlab.multivariate.pca import pca  # noqa: E402
 
 MULTI = {
+    "crd_multitrait": ("crd", dict(genotype="genotype", replication="replication"), ["DFF", "PH", "PPP", "SYP"],
+                       "genotype"),
     "rcbd_multitrait": ("rcbd", dict(genotype="genotype", block="block"), ["DFF", "PH", "PPP", "SYP"], "genotype"),
     "aug_multitrait": ("augmented", dict(entry="Entry", block="Block", entry_type="Type"),
                        ["DFF", "DTM", "PH_cm", "PPP", "HSW_g", "SYP_g"], "entry"),
