@@ -158,7 +158,7 @@ d = df
 st.subheader("Layout check")
 c = st.columns(5)
 n_ent = d[entity].nunique()
-n_blk = d[block].nunique() if block else 0
+n_blk = d[new["block"]].nunique() if new.get("block") else 0
 if design == "augmented":
     try:
         lay = svc.layout_summary(d, spec)
