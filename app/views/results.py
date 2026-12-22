@@ -23,7 +23,7 @@ st.markdown(f"**{svc.DESIGNS[design].label}** · model `{res.model}`")
 st.subheader("All traits")
 ui.table(svc.trait_summary(res))
 st.caption("σ²: default estimator (see the Variance components tab), plot basis. The F-test is for "
-           "genotypes (RCBD) or treatments eliminating blocks (augmented). Warnings counts flags of "
+           "genotypes (CRD, RCBD, alpha lattice) or treatments eliminating blocks (augmented). Warnings counts flags of "
            "warning or blocking severity.")
 if res.flags:
     with st.expander(f"Design-level notes ({len(res.flags)})", expanded=True):

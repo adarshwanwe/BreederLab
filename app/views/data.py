@@ -14,7 +14,7 @@ src = st.segmented_control("Source", ["Upload file", "Simulated example"], defau
 if src == "Upload file":
     up = st.file_uploader("CSV or Excel file", type=["csv", "txt", "tsv", "xlsx", "xls", "xlsm"],
                           help="Long format: one row per plot, with columns for genotype/entry, "
-                               "block (replication) and each trait.")
+                               "block (replication; optional for a CRD) and each trait.")
     if up is not None:
         content = up.getvalue()
         sheet = None
@@ -32,8 +32,9 @@ if src == "Upload file":
             st.error(st.session_state.load_error)
 else:
     c1, c2 = st.columns([2, 1])
-    ex = c1.selectbox("Example dataset", ["rcbd", "augmented", "alpha"],
-                      format_func=lambda k: {"rcbd": "RCBD: 20 genotypes × 3 replications, 3 traits",
+    ex = c1.selectbox("Example dataset", ["rcbd", "crd", "augmented", "alpha"],
+                      format_func=lambda k: {"rcbd": "RBD / RCBD: 20 genotypes × 3 replications, 3 traits",
+                                             "crd": "CRD: 12 genotypes × 4 replications (pots), 3 traits",
                                              "augmented": "Augmented RCBD: 3 checks + 60 tests in 6 blocks, 2 traits",
                                              "alpha": "Alpha lattice: 30 genotypes, 3 reps, blocks of 5, 3 traits"}[k])
     c2.write("")

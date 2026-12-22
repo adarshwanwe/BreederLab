@@ -48,3 +48,19 @@ for _j in range(3):
                       "PPP": _y[2], "SYP": _y[3]})
 pd.DataFrame(_rows).round(3).to_csv(OUT / "rcbd_multitrait.csv", index=False)
 print("multi-trait RCBD written")
+
+from breederlab.simulation.synthetic import simulate_crd  # noqa: E402
+
+simulate_crd(10, 4, seed=51)[0].to_csv(OUT / "crd_balanced.csv", index=False)
+simulate_crd(9, [5, 4, 4, 3, 6, 2, 4, 1, 5], seed=52)[0].to_csv(OUT / "crd_unequal.csv", index=False)
+# low genetic variance: MS_G < MS_E (negative sigma2_g path)
+simulate_crd(8, 3, sigma2_g=0.1, sigma2_e=9, seed=50)[0].to_csv(OUT / "crd_lowvar.csv", index=False)
+# multi-trait CRD with unequal replication and correlated effects
+_rng = np.random.default_rng(58)
+_g = _rng.multivariate_normal(np.zeros(4), _G, 18)
+_rows = [{"genotype": f"G{_i + 1:02d}", "replication": f"R{_j + 1}",
+          **dict(zip(("DFF", "PH", "PPP", "SYP"),
+                     np.array([40, 95, 60, 12]) + _g[_i] + _rng.multivariate_normal(np.zeros(4), _E)))}
+         for _i in range(18) for _j in range(3 + _i % 3)]
+pd.DataFrame(_rows).round(3).to_csv(OUT / "crd_multitrait.csv", index=False)
+print("CRD fixtures written")

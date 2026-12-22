@@ -5,11 +5,38 @@ render identically everywhere. They mirror docs/statistical_methods.md and
 the module docstrings.
 """
 
-from breederlab.experimental_designs import alpha_lattice, augmented_rcbd, rcbd
+from breederlab.experimental_designs import alpha_lattice, augmented_rcbd, crd, rcbd
 
 METHODS = {
+    "crd": {
+        "title": "Completely Randomized Design (CRD)",
+        "model": "y_ij = μ + g_i + e_ij,   e_ij ~ iid N(0, σ²e)",
+        "effects": [
+            "Genotypes: fixed for the ANOVA F-test, means, SE(d) and CD; "
+            "random, g_i ~ iid N(0, σ²g), for variance components.",
+            "Replication numbers only label the units. They are not in the model.",
+        ],
+        "formulas": [
+            "ANOVA by least squares: variation between genotypes and within genotypes (error).",
+            "df: Genotype g−1; Error N−g; Total N−1, with N = Σr_i units.",
+            "F(Genotype) = MS_G / MS_E on (g−1, N−g) df.",
+            "E(MS_G) = σ²e + k σ²g, k = (N − Σr_i²/N) / (g−1); k = r with equal replication.",
+            "σ²e = MS_E;  σ²g = (MS_G − MS_E) / k.",
+            "σ²p (plot basis) = σ²g + σ²e;  σ²p (entry-mean basis) = σ²g + σ²e / r (harmonic mean r if unequal).",
+            "SE(m_i) = √(MS_E / r_i);  SE(d) = √(MS_E (1/r_i + 1/r_j)) = √(2 MS_E / r) with equal replication;  "
+            "CD = t(α/2, N−g) × SE(d).",
+            "CV% = 100 √MS_E / grand mean.",
+        ],
+        "assumptions": list(crd.ASSUMPTIONS),
+        "references": [
+            "Cochran, W.G. & Cox, G.M. (1957). Experimental Designs, 2nd ed. Wiley.",
+            "Gomez, K.A. & Gomez, A.A. (1984). Statistical Procedures for Agricultural Research, 2nd ed. Wiley.",
+            "Searle, S.R., Casella, G. & McCulloch, C.E. (1992). Variance Components. Wiley.",
+            "Burton, G.W. & DeVane, E.H. (1953). Agronomy Journal 45: 478–481.",
+        ],
+    },
     "rcbd": {
-        "title": "Randomized Complete Block Design (RCBD)",
+        "title": "Randomized Complete Block Design (RBD / RCBD)",
         "model": "y_ij = μ + g_i + b_j + e_ij,   e_ij ~ iid N(0, σ²e)",
         "effects": [
             "Blocks: fixed.",
@@ -113,7 +140,7 @@ GENETIC_PARAMETERS_TEXT = [
     "Genetic advance GA = k·√σ²p·h² and GAM = 100·GA/x̄ (Johnson et al. 1955). k = 2.06 for 5% selection by "
     "convention; other proportions use k = φ(z)/p. The exact finite-population value from normal order "
     "statistics is available on request.",
-    "x̄ = grand mean (RCBD, alpha lattice), or the mean of adjusted test-entry means (augmented RCBD), i.e. the "
+    "x̄ = grand mean (CRD, RCBD, alpha lattice), or the mean of adjusted test-entry means (augmented RCBD), i.e. the "
     "population whose σ²g was estimated.",
     "Classes: GCV/PCV <10% low, 10–20% moderate, >20% high (Sivasubramanian & Madhavamenon 1973); h² <30% low, "
     "30–60% moderate, >60% high (Robinson et al. 1949); GAM <10% low, 10–20% moderate, >20% high (Johnson et al. 1955).",
@@ -146,11 +173,11 @@ MULTIVARIATE_TEXT = [
 
 DIAGNOSTICS_TEXT = [
     "Tukey's one-degree-of-freedom test for non-additivity: squared fitted values are added "
-    "after all model terms and tested on (1, df_E − 1) df (Tukey 1949).",
+    "after all model terms and tested on (1, df_E − 1) df (Tukey 1949). Not applicable to a CRD (one factor).",
     "Shapiro–Wilk test on internally studentized residuals r* = e / √(MS_E (1 − h)), using "
     "only plots with leverage h < 1 (Shapiro & Wilk 1965).",
     "Brown–Forsythe test of equal residual variance across blocks (median-centred Levene; "
-    "Brown & Forsythe 1974).",
+    "Brown & Forsythe 1974). In a CRD: across genotypes with at least 3 observations.",
     "These are screening tests with limited power when error df are few. A non-significant "
     "result does not show that an assumption holds.",
 ]

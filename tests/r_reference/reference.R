@@ -28,6 +28,34 @@ pair_se <- function(fit, term) {
   list(emm = as.data.frame(em), pairs = data.frame(a = labs[, 1], b = labs[, 2], se = pr$SE))
 }
 
+# ------------------------------------------------------------------- CRD
+for (nm in c("crd_balanced", "crd_unequal", "crd_lowvar")) {
+  d <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
+  f <- lm(yield ~ genotype, data = d); a <- anova(f)
+  mse <- a["Residuals", "Mean Sq"]; dfe <- a["Residuals", "Df"]
+  ps <- pair_se(f, "genotype")
+  ri <- as.vector(table(d$genotype)); N <- nrow(d)
+  k <- (N - sum(ri^2) / N) / (length(ri) - 1)
+  rs <- rstandard(f); ok <- hatvalues(f) < 1 - 1e-8
+  sw <- shapiro.test(rs[ok])
+  big <- d$genotype %in% names(which(table(d$genotype) >= 3))
+  bf <- car::leveneTest(residuals(f)[big] ~ factor(d$genotype[big]), center = median)
+  out <- list(
+    anova = anova_list(a), p = a["genotype", "Pr(>F)"], mse = mse, df_error = dfe,
+    ls_means = data.frame(genotype = as.character(ps$emm$genotype), ls_mean = ps$emm$emmean, se = ps$emm$SE),
+    pairs = ps$pairs, grand_mean = mean(d$yield), cv = 100 * sqrt(mse) / mean(d$yield),
+    t05 = qt(0.975, dfe), k = k, sigma2_g_anova = (a["genotype", "Mean Sq"] - mse) / k,
+    studentized = unname(rs), shapiro_w = unname(sw$statistic), shapiro_p = sw$p.value,
+    bf_f = bf$`F value`[1], bf_p = bf$`Pr(>F)`[1])
+  if (length(unique(ri)) == 1) {
+    m <- lmer(yield ~ 1 + (1 | genotype), data = d, REML = TRUE)
+    vc <- as.data.frame(VarCorr(m))
+    out$sigma2_g_reml <- vc$vcov[vc$grp == "genotype"]
+    out$sigma2_e_reml <- vc$vcov[vc$grp == "Residual"]
+  }
+  write_json(out, file.path(OUT, paste0(nm, ".json")), auto_unbox = TRUE, digits = NA)
+}
+
 # ------------------------------------------------------------------ RCBD
 for (nm in c("rcbd_balanced", "rcbd_missing", "rcbd_lowvar")) {
   d <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
@@ -194,13 +222,20 @@ for (nm in c("alpha_complete", "alpha_missing")) {
 # ------------------------------------------------------- Association and multivariate
 hat <- function(X) { q <- qr(X); Q <- qr.Q(q)[, seq_len(q$rank), drop = FALSE]; Q %*% t(Q) }
 multi_sets <- list(
+  crd_multitrait  = list(traits = c("DFF", "PH", "PPP", "SYP"), design = "crd"),
   rcbd_multitrait = list(traits = c("DFF", "PH", "PPP", "SYP"), design = "rcbd"),
   aug_multitrait  = list(traits = c("DFF", "DTM", "PH_cm", "PPP", "HSW_g", "SYP_g"), design = "aug"))
 for (nm in names(multi_sets)) {
   s <- multi_sets[[nm]]; tr <- s$traits
   d <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
   Y <- as.matrix(d[, tr])
-  if (s$design == "rcbd") {
+  if (s$design == "crd") {
+    fit <- manova(Y ~ genotype, data = d); term <- "genotype"
+    X1 <- model.matrix(~ 1, d); X2 <- model.matrix(~ genotype, d)
+    Z <- model.matrix(~ 0 + genotype, d)
+    fitm <- function(t) lm(as.formula(paste(t, "~ genotype")), data = d)
+    ent <- "genotype"; keep <- function(x) rep(TRUE, length(x))
+  } else if (s$design == "rcbd") {
     fit <- manova(Y ~ block + genotype, data = d); term <- "genotype"
     X1 <- model.matrix(~ block, d); X2 <- model.matrix(~ block + genotype, d)
     Z <- model.matrix(~ 0 + genotype, d)

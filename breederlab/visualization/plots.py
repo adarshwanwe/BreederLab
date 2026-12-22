@@ -99,22 +99,24 @@ def distribution_figure(data: pd.DataFrame, trait: str) -> go.Figure:
     return fig
 
 
-def by_block_figure(data: pd.DataFrame, trait: str, block: str, type_col: str | None = None) -> go.Figure:
+def by_block_figure(data: pd.DataFrame, trait: str, block: str, type_col: str | None = None,
+                    what: str = "block") -> go.Figure:
+    """Plot values by block, or by another grouping named in `what` (genotype in a CRD)."""
     fig = go.Figure()
     d = data.dropna(subset=[trait])
     order = sorted(d[block].astype(str).unique())
     fig.add_trace(go.Box(x=d[block].astype(str), y=d[trait], name="plots", marker_color=BLUE,
                          boxpoints="all", jitter=0.35, pointpos=0, line=dict(width=1.5),
                          fillcolor="rgba(37,125,224,0.10)", showlegend=False,
-                         hovertemplate="Block %{x}<br>%{y}<extra></extra>"))
+                         hovertemplate=f"{what.capitalize()} %{{x}}<br>%{{y}}<extra></extra>"))
     if type_col and type_col in d:
         chk = d[d[type_col] == "check"]
         fig.add_trace(go.Scatter(x=chk[block].astype(str), y=chk[trait], mode="markers", name="Checks",
                                  marker=dict(color=ORANGE, symbol="diamond", size=9,
                                              line=dict(color="white", width=1.5)),
                                  hovertemplate="Check, block %{x}<br>%{y}<extra></extra>"))
-    _layout(fig, f"{trait} by block", height=380)
-    fig.update_xaxes(type="category", categoryorder="array", categoryarray=order, title_text="block",
+    _layout(fig, f"{trait} by {what}", height=380)
+    fig.update_xaxes(type="category", categoryorder="array", categoryarray=order, title_text=what,
                      showgrid=False)
     fig.update_yaxes(title_text=trait)
     return fig
@@ -140,13 +142,15 @@ def residual_figures(tr: TraitResult) -> go.Figure:
     r = tr.extra["residuals"]
     r = r[r["informative"]]
     label = "entry" if "entry" in r else "genotype"
+    unit = next((c for c in ("block", "replication") if c in r), None)  # a CRD may have neither
+    where = r[label].astype(str) + (f", {unit} " + r[unit].astype(str) if unit else "")
     fig = make_subplots(rows=1, cols=2, subplot_titles=("Studentized residuals vs fitted",
                                                         "Normal Q-Q (studentized residuals)"),
                         horizontal_spacing=0.1)
     fig.add_trace(go.Scatter(x=r["fitted"], y=r["studentized"], mode="markers", showlegend=False,
                              marker=dict(color=BLUE, size=8, line=dict(color="white", width=1)),
-                             customdata=np.stack([r[label].astype(str), r["block"].astype(str), r["row"]], 1),
-                             hovertemplate="%{customdata[0]}, block %{customdata[1]} (row %{customdata[2]})"
+                             customdata=np.stack([where, r["row"]], 1),
+                             hovertemplate="%{customdata[0]} (row %{customdata[1]})"
                                            "<br>fitted %{x:.3f}<br>r* %{y:.3f}<extra></extra>"), 1, 1)
     for yv in (-3, 0, 3):
         fig.add_hline(y=yv, line=dict(color="#bbbbbb" if yv else "#999999", dash="dot" if yv else "solid",

@@ -45,7 +45,7 @@ def test_landing_page_renders():
     assert any("No data loaded" in i.value for i in at.info)
 
 
-@pytest.mark.parametrize("design", ["rcbd", "augmented", "alpha"])
+@pytest.mark.parametrize("design", ["crd", "rcbd", "augmented", "alpha"])
 def test_full_workflow(design):
     at = _run_analysis(_load_example(_fresh(), design))
     res = at.session_state["result"]
@@ -81,6 +81,41 @@ def test_full_workflow(design):
 
     at.switch_page("views/methods.py").run()
     assert not at.exception, at.exception
+
+
+def test_switching_between_crd_and_rcbd_uses_the_right_columns():
+    at = _load_example(_fresh(), "rcbd")
+    at.switch_page("views/design.py").run()
+    radio = next(r for r in at.radio if r.label == "Experimental design")
+    radio.set_value("crd").run()
+    assert not at.exception, at.exception
+    roles = at.session_state["roles"]
+    assert roles["block"] is None and roles["replication"] == "block"  # label only, not offered as a trait
+    next(b for b in at.button if b.label == "Run analysis").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["result"].design == "CRD" and at.session_state["result"]["grain_yield"].error_df == 40
+    at.switch_page("views/plots.py").run()
+    assert not at.exception, at.exception
+    at.switch_page("views/design.py").run()
+    next(r for r in at.radio if r.label == "Experimental design").set_value("rcbd").run()
+    assert at.session_state["roles"]["block"] == "block"
+    _run_analysis(at)
+    assert at.session_state["result"]["grain_yield"].error_df == 38
+
+
+def test_crd_upload_without_replication_column():
+    csv = "genotype,yield\n" + "\n".join(f"G{g},{10 + g + 0.3 * r * (-1) ** (g + r)}" for g in range(1, 5)
+                                           for r in range(1, 3 + g % 3))
+    at = _fresh()
+    at.file_uploader[0].upload("pots.csv", csv.encode(), "text/csv").run()
+    next(b for b in at.button if b.label == "Load data").click().run()
+    at.switch_page("views/design.py").run()
+    next(r for r in at.radio if r.label == "Experimental design").set_value("crd").run()
+    _run_analysis(at)
+    assert at.session_state["roles"]["replication"] is None
+    for page in ("views/results.py", "views/plots.py", "views/reports.py"):
+        at.switch_page(page).run()
+        assert not at.exception, (page, at.exception)
 
 
 def test_changing_settings_marks_results_stale():
@@ -131,7 +166,7 @@ def _walk(node):
         yield from _walk(ch)
 
 
-@pytest.mark.parametrize("design", ["alpha", "augmented", "rcbd"])
+@pytest.mark.parametrize("design", ["alpha", "augmented", "rcbd", "crd"])
 def test_figure_catalogue_page(design):
     import io
     import zipfile

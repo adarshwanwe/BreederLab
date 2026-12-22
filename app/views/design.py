@@ -61,6 +61,17 @@ with left:
                                                                              exclude=(entity, replication))),
                              help="Block labels may restart in every replication (B1, B2, … in each rep).")
         new = dict(roles, entity=entity, block=block, replication=replication)
+    elif design == "crd":
+        NONE = "(none)"
+        rep_opts = [NONE] + [c for c in cols if c != entity]
+        if "replication" in roles:  # chosen before (None = the user chose none)
+            default = roles["replication"] or NONE
+        else:
+            default = next((c for c in rep_opts if c.lower().replace(" ", "_") in (
+                "rep", "reps", "replication", "replicate", "r", "pot", "pot_no", "plot", "plot_no", "block")), NONE)
+        picked = st.selectbox("Replication or pot-number column (optional)", rep_opts, index=idx(rep_opts, default),
+                              help="Only used to find duplicate rows. A CRD has no replication effect in its model.")
+        new = dict(roles, entity=entity, block=None, replication=None if picked == NONE else picked)
     else:
         block = st.selectbox("Block / replication column", [c for c in cols if c != entity],
                              index=idx([c for c in cols if c != entity], roles.get("block") or guess(
@@ -118,7 +129,8 @@ if spec is None:
 d = df
 st.subheader("Layout check")
 c = st.columns(5)
-n_ent, n_blk = d[entity].nunique(), d[block].nunique()
+n_ent = d[entity].nunique()
+n_blk = d[block].nunique() if design != "crd" else 0
 if design == "augmented":
     is_chk = (d[spec.entry_type].astype(str) == spec.check_value) if spec.entry_type else d[entity].astype(str).isin(spec.checks or [])
     nc, nt = d.loc[is_chk, entity].nunique(), d.loc[~is_chk, entity].nunique()
@@ -137,6 +149,14 @@ elif design == "alpha":
     c[2].metric("Incomplete blocks", nib, help="Counted within replications.")
     c[3].metric("Block size (typical)", int((d[rcol].astype(str) + "::" + d[block].astype(str)).value_counts().mode().iloc[0]))
     c[4].metric("Plots", len(d))
+elif design == "crd":
+    reps = d[entity].value_counts()
+    lo, hi = int(reps.min()), int(reps.max())
+    c[0].metric("Genotypes", n_ent)
+    c[1].metric("Replications", str(lo) if lo == hi else f"{lo}–{hi}")
+    c[2].metric("Units (plots)", len(d))
+    c[3].metric("Equal replication", "yes" if lo == hi else "no")
+    c[4].metric("Error df", max(len(d) - n_ent, 0), help="N − g, before removing any missing values.")
 else:
     c[0].metric("Genotypes", n_ent)
     c[1].metric("Blocks", n_blk)

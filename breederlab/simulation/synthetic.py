@@ -11,6 +11,33 @@ import numpy as np
 import pandas as pd
 
 
+def simulate_crd(
+    n_genotypes: int = 10,
+    n_reps: int | list[int] = 4,
+    mu: float = 50.0,
+    sigma2_g: float = 16.0,
+    sigma2_e: float = 4.0,
+    seed: int = 1,
+    trait: str = "yield",
+) -> tuple[pd.DataFrame, dict]:
+    """y_ij = mu + g_i + e_ij with g ~ N(0, s2g), e ~ N(0, s2e), units in random order.
+
+    `n_reps` is one number, or a list with the number of units of each genotype.
+    """
+    rng = np.random.default_rng(seed)
+    reps = [n_reps] * n_genotypes if isinstance(n_reps, int) else list(n_reps)
+    if len(reps) != n_genotypes:
+        raise ValueError("n_reps must have one value per genotype")
+    g = rng.normal(0, np.sqrt(sigma2_g), n_genotypes)
+    units = [(i, j) for i in range(n_genotypes) for j in range(reps[i])]
+    rows = []
+    for u in rng.permutation(len(units)):  # completely randomised order
+        i, j = units[u]
+        rows.append({"genotype": f"G{i + 1:03d}", "replication": f"R{j + 1}",
+                     trait: mu + g[i] + rng.normal(0, np.sqrt(sigma2_e))})
+    return pd.DataFrame(rows), {"mu": mu, "g": g, "sigma2_g": sigma2_g, "sigma2_e": sigma2_e}
+
+
 def simulate_rcbd(
     n_genotypes: int = 10,
     n_blocks: int = 3,

@@ -17,8 +17,9 @@ import pandas as pd
 from breederlab.core.results import DesignResult
 from breederlab.experimental_designs.alpha_lattice import AlphaLatticeSpec, analyse_alpha_lattice
 from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
+from breederlab.experimental_designs.crd import CRDSpec, analyse_crd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
-from breederlab.simulation.synthetic import simulate_augmented, simulate_rcbd
+from breederlab.simulation.synthetic import simulate_augmented, simulate_crd, simulate_rcbd
 from breederlab.statistical_analysis.diagnostics import residual_diagnostics
 
 
@@ -34,8 +35,14 @@ class DesignInfo:
 
 
 DESIGNS: dict[str, DesignInfo] = {
+    "crd": DesignInfo(
+        "crd", "Completely Randomized Design (CRD)", CRDSpec, analyse_crd, "genotype",
+        "Genotype",
+        "Genotypes are allotted to homogeneous units (pots, plates, a uniform plot) completely at "
+        "random, with no blocks. Replication may be unequal. If your replications were field blocks, "
+        "choose RBD / RCBD instead."),
     "rcbd": DesignInfo(
-        "rcbd", "Randomized Complete Block Design (RCBD)", RCBDSpec, analyse_rcbd, "genotype",
+        "rcbd", "Randomized Complete Block Design (RBD / RCBD)", RCBDSpec, analyse_rcbd, "genotype",
         "Genotype",
         "All genotypes are replicated once in every block (replication)."),
     "augmented": DesignInfo(
@@ -111,7 +118,8 @@ def diagnostics_table(result: DesignResult, trait: str) -> pd.DataFrame:
         tests.append(tk)
     tests += residual_diagnostics(tr.extra["residuals"])
     return pd.DataFrame([{"Test": t.name, "Statistic": t.statistic, "df": t.df, "p": t.p,
-                          "n": t.n, "Note": t.note} for t in tests])
+                          "n": t.n, "Note": t.note} for t in tests],
+                        columns=["Test", "Statistic", "df", "p", "n", "Note"])
 
 
 def flags_table(result: DesignResult) -> pd.DataFrame:
@@ -144,6 +152,14 @@ def example_dataset(design: str, seed: int = 7) -> pd.DataFrame:
         df = _example_groups(df, "genotype", gi)
         return df[["rep", "block", "genotype", "treatment", "parent", "seed_yield", "plant_height",
                    "pods_per_plant"]].round(2)
+    if design == "crd":
+        specs = (("shoot_length", 24, 9, 3), ("root_length", 13, 4, 1.5), ("seedling_dry_weight", 0.85, 0.02, 0.008))
+        frames = [simulate_crd(12, 4, mu=mu_, sigma2_g=sg, sigma2_e=se, seed=seed + i, trait=t)[0]
+                  for i, (t, mu_, sg, se) in enumerate(specs)]
+        out = frames[0]
+        for f in frames[1:]:
+            out = out.merge(f, on=["genotype", "replication"])
+        return out.round(3)
     if design == "rcbd":
         df, _ = simulate_rcbd(20, 3, mu=45, sigma2_g=30, sigma2_b=6, sigma2_e=8, seed=seed,
                               trait="grain_yield")

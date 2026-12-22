@@ -1,4 +1,4 @@
-# BreederLab (v0.4.0)
+# BreederLab (v0.5.0)
 
 [![Open the app](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://breederlab-adarsh.streamlit.app/)
 
@@ -23,7 +23,8 @@ Real output from BreederLab (simulated trial, hence the stamp). **[See the full 
 <img src="docs/gallery/report_anova.png" width="32%" alt="PDF report: ANOVA page">
 </p>
 
-**Implemented:** data upload and validation; RCBD; augmented RCBD (Federer);
+**Implemented:** data upload and validation; CRD (equal or unequal replication);
+RBD / RCBD; augmented RCBD (Federer);
 alpha lattice (intra-block ANOVA and REML; reproduces the AdarshAlphaLattice
 R package); residual diagnostics; genetic parameters (GCV, PCV, ECV, h², GA,
 GAM); genotypic, phenotypic and environmental correlations; path analysis;
@@ -64,7 +65,7 @@ To run the tests as well:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                 # 120 tests, about 70 s
+pytest                                 # 266 tests (the R ones skip without R), about 3 min
 pytest -m "not slow"                   # skip the Monte Carlo tests
 ```
 
@@ -78,14 +79,14 @@ and Plotly 7.2. The target is Python 3.11 or later.
    in every report. The Data checks tab lists missing values, duplicates,
    non-numeric entries and possible outliers. Nothing is changed unless you
    explicitly convert invalid entries to missing, and that change is logged.
-2. **Design & analysis.** Choose RCBD, augmented RCBD or alpha lattice, map
+2. **Design & analysis.** Choose CRD, RBD / RCBD, augmented RCBD or alpha lattice, map
    the genotype (or entry), replication, block and check columns, pick traits
    and α, review the layout check, then run.
 3. **Results.** A summary across traits; for each trait: ANOVA tables,
    adjusted means, SE(d)/CD, variance components (with method and basis),
    diagnostics and warnings.
 4. **Plots.** Ranking of adjusted means ± SE (checks highlighted),
-   distributions, values by block, block effects, residual plots and
+   distributions, values by block (by genotype for a CRD), block effects, residual plots and
    variance components.
 5. **Genetic parameters.** GCV, PCV, ECV, h², GA and GAM with their
    classes; choose the variance-component method and selection intensity.
@@ -126,7 +127,7 @@ app/                       presentation only (Streamlit)
 breederlab/
   core/                    result types, warnings, provenance, exceptions
   data_processing/         reading files without silent conversion, validation, change log
-  experimental_designs/    rcbd.py, augmented_rcbd.py, alpha_lattice.py
+  experimental_designs/    crd.py, rcbd.py, augmented_rcbd.py, alpha_lattice.py
   statistical_analysis/    least-squares engine, REML, diagnostics
   genetic_parameters/      GCV, PCV, h², GA, selection intensity
   association/             analysis of covariance, correlations, path analysis
@@ -148,7 +149,7 @@ openpyxl, services, visualization or reporting.
 
 | Suite | What it checks |
 |---|---|
-| `tests/unit` | Exact hand calculations (textbook RCBD, Federer's augmented formulas); validation, data reading, reports, layer rules |
+| `tests/unit` | Exact hand calculations (textbook CRD and RCBD, Federer's augmented formulas); validation, data reading, reports, layer rules |
 | `tests/golden` | Independent R 4.3.3 (`lm`/`anova`, `emmeans`, `lme4`, `car`): ANOVA, LS means, every pairwise SE, Tukey non-additivity, studentized residuals, Shapiro–Wilk, Brown–Forsythe |
 | `tests/property` | Hypothesis-generated datasets: SS partitions, invariance to affine transforms, row order and relabelling |
 | `tests/simulation` | Monte Carlo: unbiased variance components, nominal F-test size |
@@ -170,6 +171,6 @@ GitHub's "Cite this repository" button gives the reference from
 [CITATION.cff](CITATION.cff):
 
 > Wanwe, A. (2026). *BreederLab: a statistical analysis platform for plant breeding
-> field trials* (Version 0.4.0) [Computer software].
+> field trials* (Version 0.5.0) [Computer software].
 > https://github.com/adarshwanwe/BreederLab
 

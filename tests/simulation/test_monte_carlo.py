@@ -11,8 +11,9 @@ import pytest
 from scipy import stats
 
 from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
+from breederlab.experimental_designs.crd import CRDSpec, analyse_crd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
-from breederlab.simulation.synthetic import simulate_augmented, simulate_rcbd
+from breederlab.simulation.synthetic import simulate_augmented, simulate_crd, simulate_rcbd
 
 pytestmark = pytest.mark.slow
 RSPEC = RCBDSpec(genotype="genotype", block="block", traits=["yield"])
@@ -48,6 +49,20 @@ def test_rcbd_genotype_f_test_size_under_null():
         df, _ = simulate_rcbd(10, 3, sigma2_g=0.0, seed=10_000 + seed)
         p = analyse_rcbd(df, RSPEC)["yield"].anova[0].row("Genotype").p
         rejections += p < 0.05
+    lo, hi = stats.binom.ppf([0.0001, 0.9999], n, 0.05)
+    assert lo <= rejections <= hi, rejections
+
+
+@pytest.mark.parametrize("reps", [4, [6, 5, 5, 4, 4, 4, 3, 3, 2, 2]])
+def test_crd_variance_components_unbiased_and_f_test_size(reps):
+    spec = CRDSpec(genotype="genotype", traits=["yield"])
+    vcs = [analyse_crd(simulate_crd(10, reps, seed=s)[0], spec)["yield"].variance_components[0] for s in range(400)]
+    for est, truth in (([v.sigma2_g for v in vcs], 16.0), ([v.sigma2_e for v in vcs], 4.0)):
+        ok, m, se = within(est, truth)
+        assert ok, f"mean {m:.3f} +/- {se:.3f}, truth {truth}"
+    n = 1000
+    rejections = sum(analyse_crd(simulate_crd(10, reps, sigma2_g=0.0, seed=20_000 + s)[0], spec)["yield"]
+                     .anova[0].row("Genotype").p < 0.05 for s in range(n))
     lo, hi = stats.binom.ppf([0.0001, 0.9999], n, 0.05)
     assert lo <= rejections <= hi, rejections
 

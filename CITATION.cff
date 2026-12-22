@@ -7,20 +7,22 @@ authors:
     given-names: "Adarsh"
     orcid: "https://orcid.org/0009-0006-3821-8517"
     affiliation: "Centre of Pre-Breeding Research, ICRISAT, Patancheru, Hyderabad, India"
-version: "0.4.0"
-date-released: "2026-12-11"
+version: "0.5.0"
+date-released: "2026-12-22"
 license: MIT
 repository-code: "https://github.com/adarshwanwe/BreederLab"
 url: "https://breederlab-adarsh.streamlit.app/"
 keywords:
   - plant breeding
+  - completely randomized design
+  - randomized block design
   - augmented RCBD
   - alpha lattice
   - genetic parameters
   - path analysis
   - Streamlit
 abstract: >-
-  BreederLab analyses single-location plant breeding field trials (RCBD,
+  BreederLab analyses single-location plant breeding field trials (CRD, RCBD,
   augmented RCBD, alpha lattice) without programming: ANOVA, adjusted means,
   variance components, genetic parameters (GCV, PCV, h2, GA), genotypic and
   phenotypic correlations, path analysis, PCA, Mahalanobis D2 with Tocher and
