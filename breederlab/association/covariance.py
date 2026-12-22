@@ -67,20 +67,6 @@ def _design_terms(design: str, d: pd.DataFrame, spec):
         G = indicator_matrix(gc, gc.max() + 1)
         return [("Block", indicator_matrix(bc, bc.max() + 1)), ("Genotype", G)], "Genotype", G, \
             "RCBD: genotypes after blocks"
-    if design == "augmented":
-        from breederlab.experimental_designs.augmented_rcbd import _contrasts, _is_check
-
-        is_chk = _is_check(d, spec).to_numpy()
-        bc, _ = base.encode(d[spec.block])
-        chk = sorted(d.loc[is_chk, spec.entry].unique(), key=str)
-        tst = sorted(d.loc[~is_chk, spec.entry].unique(), key=str)
-        emap = {e: i for i, e in enumerate(chk + tst)}
-        ec = d[spec.entry].map(emap).to_numpy(int)
-        c, t = len(chk), len(tst)
-        Tind = indicator_matrix(ec, c + t)
-        terms = [("Block", indicator_matrix(bc, bc.max() + 1)), ("Check", _contrasts(ec, is_chk, c)),
-                 ("TvC", (~is_chk).astype(float)[:, None]), ("Test", _contrasts(ec - c, ~is_chk, t))]
-        return terms, "Test", Tind[:, c:], "augmented RCBD: test entries after blocks, checks and test-vs-check"
     if design == "alpha":
         rc, _ = base.encode(d[spec.replication])
         key = d[spec.replication].astype(str) + "::" + d[spec.block].astype(str)
@@ -90,6 +76,24 @@ def _design_terms(design: str, d: pd.DataFrame, spec):
         return [("Rep", indicator_matrix(rc, rc.max() + 1)), ("Block", indicator_matrix(kc, kc.max() + 1)),
                 ("Genotype", G)], "Genotype", G, "alpha lattice: genotypes after replications and blocks (intra-block)"
     raise ValueError(design)
+
+
+def _augmented_matrices(d: pd.DataFrame, spec, Y: np.ndarray):
+    """(df_g, df_e, M_G, M_E, k, basis) for test entries, by the partition used in the univariate analysis."""
+    from breederlab.experimental_designs.augmented_rcbd import AugmentedPartition, _codes, _is_check
+
+    is_chk = _is_check(d, spec).to_numpy()
+    chk, tst, ec, bc, blev = _codes(d, spec, is_chk)
+    if not chk or not tst:
+        raise EstimationError("No checks or no test entries remain with all selected traits recorded.")
+    part = AugmentedPartition.build(ec, bc, is_chk, len(chk), len(tst), len(blev))
+    df_g, df_e = part.df_adjusted, part.model.residual_df
+    if df_e < 1 or df_g < 1:
+        raise EstimationError("Not enough degrees of freedom for covariance analysis.")
+    G, E = part.test_adjusted(Y), part.model.residuals(Y)
+    basis = ("augmented design: test entries after checks and test-vs-check (no blocks)" if spec.block is None
+             else "augmented RCBD: test entries after blocks, checks and test-vs-check")
+    return df_g, df_e, G.T @ G / df_g, E.T @ E / df_e, part.k(), basis
 
 
 def _factor_cols(design: str, spec) -> list[str]:
@@ -112,18 +116,21 @@ def analyse(data: pd.DataFrame, design: str, spec, traits: list[str]) -> Covaria
                           "same plots."))
     d = d.loc[complete]
     Y = d[traits].to_numpy(float)
-    terms, gterm, Z, basis = _design_terms(design, d, spec)
-    dec = SequentialDecomposition.build(terms)
-    Q = dec.bases[dec.names.index(gterm)]
-    df_g, df_e = Q.shape[1], dec.residual_df
-    if df_e < 1 or df_g < 1:
-        raise EstimationError("Not enough degrees of freedom for covariance analysis.")
-    QY = Q.T @ Y
-    MG = QY.T @ QY / df_g
-    Qall = np.hstack([np.ones((len(Y), 1)) / np.sqrt(len(Y))] + dec.bases)
-    Res = Y - Qall @ (Qall.T @ Y)
-    ME = Res.T @ Res / df_e
-    k = dec.ems_coefficient(gterm, Z)
+    if design == "augmented":
+        df_g, df_e, MG, ME, k, basis = _augmented_matrices(d, spec, Y)
+    else:
+        terms, gterm, Z, basis = _design_terms(design, d, spec)
+        dec = SequentialDecomposition.build(terms)
+        Q = dec.bases[dec.names.index(gterm)]
+        df_g, df_e = Q.shape[1], dec.residual_df
+        if df_e < 1 or df_g < 1:
+            raise EstimationError("Not enough degrees of freedom for covariance analysis.")
+        QY = Q.T @ Y
+        MG = QY.T @ QY / df_g
+        Qall = np.hstack([np.ones((len(Y), 1)) / np.sqrt(len(Y))] + dec.bases)
+        Res = Y - Qall @ (Qall.T @ Y)
+        ME = Res.T @ Res / df_e
+        k = dec.ems_coefficient(gterm, Z)
     Sg = (MG - ME) / k
     Sp = Sg + ME
     if df_e < len(traits):

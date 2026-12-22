@@ -124,6 +124,36 @@ def simulate_augmented(
     return pd.DataFrame(rows), truth
 
 
+def simulate_augmented_flexible(
+    tests_per_block: list[int],
+    checks_per_block: list[list[int]],
+    mu: float = 50.0,
+    sigma2_g: float = 25.0,
+    sigma2_b: float = 16.0,
+    sigma2_e: float = 4.0,
+    seed: int = 1,
+    trait: str = "yield",
+) -> tuple[pd.DataFrame, dict]:
+    """Augmented trial of any shape: `tests_per_block[j]` unreplicated accessions in block j and the
+    check numbers in `checks_per_block[j]` (repeat a number to repeat that check in the block)."""
+    rng = np.random.default_rng(seed)
+    n_checks = 1 + max((c for cs in checks_per_block for c in cs), default=0)
+    ce = np.linspace(-3, 3, n_checks) if n_checks > 1 else np.zeros(1)
+    b = rng.normal(0, np.sqrt(sigma2_b), len(tests_per_block))
+    g = rng.normal(0, np.sqrt(sigma2_g), sum(tests_per_block))
+    rows, k = [], 0
+    for j, (nt, cs) in enumerate(zip(tests_per_block, checks_per_block)):
+        plots = [(f"Check{c + 1}", "check", ce[c]) for c in cs]
+        for _ in range(nt):
+            plots.append((f"ACC{k + 1:04d}", "test", g[k]))
+            k += 1
+        for i in rng.permutation(len(plots)):
+            e, kind, eff = plots[i]
+            rows.append({"entry": e, "block": f"B{j + 1:02d}", "type": kind,
+                         trait: mu + eff + b[j] + rng.normal(0, np.sqrt(sigma2_e))})
+    return pd.DataFrame(rows), {"g": g, "b": b, "check_effects": ce}
+
+
 def simulate_alpha_lattice(
     n_genotypes: int = 24,
     block_size: int = 4,

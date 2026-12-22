@@ -35,7 +35,7 @@ traits = c1.multiselect("Traits", all_traits, default=[t for t in (state.choice(
                                                          if t in all_traits] or all_traits, key="fig_traits")
 ward_k = c2.number_input("Ward clusters", 2, 10, int(state.choice("ward_k", 4)), key="fig_ward_k")
 groups = c3.multiselect("Grouping columns", group_cols, default=group_cols[:2], key="fig_groups",
-                        help="Columns with one value per genotype, e.g. treatment / mutagen dose or parent. "
+                        help="Columns with one value per genotype, e.g. origin, material type, parent or treatment dose. "
                              "Used to colour, shape and annotate genotypes.")
 if len(traits) < 2:
     st.stop()

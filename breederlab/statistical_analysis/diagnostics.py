@@ -59,6 +59,21 @@ def tukey_nonadditivity(y: np.ndarray, terms: list[tuple[str, np.ndarray]],
                       float(stats.f.sf(f, 1, df_r)), len(y))
 
 
+def tukey_nonadditivity_absorbed(model, y: np.ndarray, fitted: np.ndarray) -> TestResult | None:
+    """The same test for an EntryBlockModel (absorption); identical statistic."""
+    q = (fitted - fitted.mean()) ** 2
+    qr, yr = model.residuals(q), model.residuals(y)
+    qq, df_r = float(qr @ qr), model.residual_df - 1
+    if df_r < 1 or model.block_rank == 0 or qq <= (1e-10 * max(1.0, float(np.max(np.abs(q))))) ** 2 * len(q):
+        return None
+    ss_n = float(qr @ yr) ** 2 / qq
+    ss_r = float(np.sum((yr - qr * (float(qr @ yr) / qq)) ** 2))
+    if ss_r <= 0:
+        return None
+    f = ss_n / (ss_r / df_r)
+    return TestResult("Tukey 1-df non-additivity", f, f"1, {df_r}", float(stats.f.sf(f, 1, df_r)), len(y))
+
+
 def shapiro_wilk(studentized: pd.Series) -> TestResult | None:
     x = studentized.dropna().to_numpy()
     if len(x) < 3 or np.ptp(x) == 0:
@@ -81,7 +96,10 @@ def brown_forsythe(residuals: pd.Series, groups: pd.Series, across: str = "block
 
 
 def residual_diagnostics(resid: pd.DataFrame) -> list[TestResult]:
-    bf = (brown_forsythe(resid["residual"], resid["block"]) if "block" in resid else
-          brown_forsythe(resid["residual"], resid["genotype"], across="genotypes", min_size=3))
+    if "block" in resid:
+        bf = brown_forsythe(resid["residual"], resid["block"])
+    else:  # no blocks: compare the replicated genotypes (checks, in an augmented design)
+        g, across = ("genotype", "genotypes") if "genotype" in resid else ("entry", "checks")
+        bf = brown_forsythe(resid["residual"], resid[g], across=across, min_size=3)
     out = [shapiro_wilk(resid["studentized"]), bf]
     return [t for t in out if t is not None]

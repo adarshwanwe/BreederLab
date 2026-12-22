@@ -48,9 +48,10 @@ st.write("")
 left, right = st.columns([1, 1], gap="large")
 with left:
     st.subheader("Columns")
-    ent_label = "Entry column (checks and tests)" if design == "augmented" else "Genotype column"
+    ent_label = "Genotype / entry column (checks and tests together)" if design == "augmented" else "Genotype column"
     entity = st.selectbox(ent_label, cols, index=idx(cols, roles.get("entity") or guess(
-        ["genotype", "entry", "geno", "line", "variety", "treatment", "trt", "mutant"])))
+        ["genotype", "entry", "geno", "line", "variety", "accession", "acc", "germplasm", "cultivar",
+         "hybrid", "clone", "mutant", "treatment", "trt"])))
     if design == "alpha":
         rep_opts = [c for c in cols if c != entity]
         replication = st.selectbox("Replication column", rep_opts, index=idx(rep_opts, roles.get("replication") or guess(
@@ -72,32 +73,59 @@ with left:
         picked = st.selectbox("Replication or pot-number column (optional)", rep_opts, index=idx(rep_opts, default),
                               help="Only used to find duplicate rows. A CRD has no replication effect in its model.")
         new = dict(roles, entity=entity, block=None, replication=None if picked == NONE else picked)
+    elif design == "augmented":
+        NONE = "(no blocks)"
+        blk_opts = [c for c in cols if c != entity] + [NONE]
+        if "block" in roles and roles.get("block_chosen"):
+            default = roles["block"] or NONE
+        else:
+            default = roles.get("block") or guess(["block", "blk", "rep", "replication", "r"], exclude=(entity,)) or NONE
+        picked = st.selectbox("Block column", blk_opts, index=idx(blk_opts, default),
+                              help="Blocks may hold any number of entries. Choose (no blocks) if the field was not "
+                                   "divided, or if a single check was grown only once in each block.")
+        block = None if picked == NONE else picked
+        new = dict(roles, entity=entity, block=block, block_chosen=True)
     else:
         block = st.selectbox("Block / replication column", [c for c in cols if c != entity],
                              index=idx([c for c in cols if c != entity], roles.get("block") or guess(
                                  ["block", "rep", "replication", "blk", "r"], exclude=(entity,))))
         new = dict(roles, entity=entity, block=block)
     if design == "augmented":
-        mode = st.radio("How are checks identified?", ["column", "list"], horizontal=True,
-                        index=0 if roles.get("check_mode", "column") == "column" else 1,
-                        format_func=lambda m: {"column": "A column marks checks",
-                                               "list": "Pick check entries from a list"}[m])
+        CHECK_WORDS = {"check", "checks", "control", "controls", "standard", "std", "chk", "c", "yes", "true"}
+        tdata = state.typed().data
+        others = [c for c in cols if c not in (entity, block)]
+        if "check_mode" in roles:
+            mode0 = roles["check_mode"]
+        else:  # a column that marks checks if there is one, otherwise find the repeated entries
+            hit = next((c for c in others if tdata[c].nunique() <= 20 and
+                        any(str(v).strip().casefold() in CHECK_WORDS - {"c", "yes", "true"}
+                            for v in tdata[c].dropna().unique())), None)
+            mode0 = "column" if hit else "auto"
+            if hit:
+                roles = dict(roles, entry_type=hit)
+        modes = {"column": "A column marks them", "auto": "Find them: entries grown more than once",
+                 "list": "I pick them from a list"}
+        mode = st.radio("How are the checks identified?", list(modes), index=list(modes).index(mode0),
+                        format_func=modes.get)
         new["check_mode"] = mode
         if mode == "column":
-            others = [c for c in cols if c not in (entity, block)]
             if not others:
-                st.error("No column left to mark checks. Use 'Pick check entries from a list'.")
+                st.error("No column left to mark checks. Choose another way.")
             else:
-                tcol = st.selectbox("Entry-type column", others, index=idx(others, roles.get("entry_type") or guess(
+                tcol = st.selectbox("Column that marks checks", others, index=idx(others, roles.get("entry_type") or guess(
                     ["type", "check", "entry_type", "kind", "status"], exclude=(entity, block))))
-                vals = sorted(state.typed().data[tcol].dropna().astype(str).unique())[:200]
-                cv = st.selectbox("Value that marks a check", vals,
-                                  index=idx(vals, str(roles.get("check_value", "check"))))
+                vals = sorted(tdata[tcol].dropna().astype(str).str.strip().unique())[:200]
+                prev = roles.get("check_value", [])
+                prev = [v for v in ([prev] if isinstance(prev, str) else prev) if v in vals]
+                cv = st.multiselect("Value(s) that mean “check”", vals, key=f"check_values_{tcol}",
+                                    default=prev or [v for v in vals if v.casefold() in CHECK_WORDS],
+                                    help="Pick more than one if checks are written differently (Check, check, control). "
+                                         "Rows left blank in this column count as test entries.")
                 new.update(entry_type=tcol, check_value=cv)
-        else:
-            ents = sorted(state.typed().data[entity].dropna().astype(str).unique())
+        elif mode == "list":
+            ents = sorted(tdata[entity].dropna().astype(str).unique())
             prev = [c for c in roles.get("checks", []) if c in ents]
-            new["checks"] = st.multiselect("Check entries", ents, default=prev)
+            new["checks"] = st.multiselect("Check entries (one or more)", ents, default=prev)
 
 with right:
     st.subheader("Traits and settings")
@@ -130,16 +158,30 @@ d = df
 st.subheader("Layout check")
 c = st.columns(5)
 n_ent = d[entity].nunique()
-n_blk = d[block].nunique() if design != "crd" else 0
+n_blk = d[block].nunique() if block else 0
 if design == "augmented":
-    is_chk = (d[spec.entry_type].astype(str) == spec.check_value) if spec.entry_type else d[entity].astype(str).isin(spec.checks or [])
-    nc, nt = d.loc[is_chk, entity].nunique(), d.loc[~is_chk, entity].nunique()
-    c[0].metric("Blocks", n_blk)
-    c[1].metric("Checks", nc)
-    c[2].metric("Test entries", nt)
-    c[3].metric("Plots", len(d))
-    c[4].metric("Error df", max((n_blk - 1) * (nc - 1), 0),
-                help="(b − 1)(c − 1): error comes from the checks only.")
+    try:
+        lay = svc.layout_summary(d, spec)
+    except BreederLabError as exc:
+        st.error(str(exc))
+        st.stop()
+    if not lay["n_checks"]:
+        st.error("No checks found. " + ("No entry is grown more than once, so nothing estimates the error."
+                                        if new["check_mode"] == "auto" else "Say which entries are the checks."))
+        st.stop()
+    c[0].metric("Blocks", lay["n_blocks"] or "none")
+    c[1].metric("Checks", lay["n_checks"])
+    c[2].metric("Test entries", lay["n_tests"])
+    c[3].metric("Plots", lay["n_plots"])
+    c[4].metric("Error df", lay["error_df"],
+                help="Exact for this layout. It is (b − 1)(c − 1) when every check is once in every block.")
+    if lay["problem"]:
+        st.error(lay["problem"])
+        st.stop()
+    lo, hi = lay["tests_per_block"]
+    names = lay["checks"]
+    st.caption("Checks: " + ", ".join(ui.md(x) for x in names[:15]) + (f" and {len(names) - 15} more" if len(names) > 15 else "")
+               + (f". Test entries per block: {lo}" + (f" to {hi}" if hi != lo else "") if lay["n_blocks"] else "") + ".")
 elif design == "alpha":
     rcol = spec.replication
     nrep = d[rcol].nunique()

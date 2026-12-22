@@ -96,23 +96,27 @@ def critical_difference(se_d: float, err_df: int, alpha: float) -> float:
 
 
 def residual_frame(fit, index: pd.Index, ms_err: float, labels: dict) -> pd.DataFrame:
+    """Residual table from a dense LeastSquaresFit (see residual_table)."""
+    fitted = fit.X @ fit.beta
+    h = np.einsum("ij,ji->i", fit.X, fit.X_pinv)
+    return residual_table(fitted, fit.y - fitted, h, index, ms_err, labels)
+
+
+def residual_table(fitted: np.ndarray, resid: np.ndarray, h: np.ndarray, index: pd.Index, ms_err: float,
+                   labels: dict) -> pd.DataFrame:
     """Fitted values, raw and internally studentized residuals, leverage per plot.
 
     r*_i = e_i / sqrt(MS_E (1 - h_ii)), h_ii = diag(X X^+). Plots with h_ii ~ 1
     (e.g. unreplicated test entries in an augmented design) carry no residual
     information; their studentized residual is NaN and `informative` is False.
     """
-    fitted = fit.X @ fit.beta
-    resid = fit.y - fitted
-    h = np.einsum("ij,ji->i", fit.X, fit.X_pinv)
     informative = h < 1 - 1e-8
     with np.errstate(divide="ignore", invalid="ignore"):
         stud = (np.where(informative, resid / np.sqrt(ms_err * (1 - h)), np.nan) if ms_err > 0
                 else np.full(len(resid), np.nan))
-    out = pd.DataFrame({"row": index.to_numpy() + 2, **labels, "fitted": fitted,
-                        "residual": np.where(informative, resid, np.nan),
-                        "studentized": stud, "leverage": h, "informative": informative})
-    return out
+    return pd.DataFrame({"row": index.to_numpy() + 2, **labels, "fitted": fitted,
+                         "residual": np.where(informative, resid, np.nan),
+                         "studentized": stud, "leverage": h, "informative": informative})
 
 
 def require_distinct(roles: dict[str, str | None], traits: list[str]) -> None:

@@ -64,3 +64,20 @@ _rows = [{"genotype": f"G{_i + 1:02d}", "replication": f"R{_j + 1}",
          for _i in range(18) for _j in range(3 + _i % 3)]
 pd.DataFrame(_rows).round(3).to_csv(OUT / "crd_multitrait.csv", index=False)
 print("CRD fixtures written")
+
+# Flexible augmented layouts: germplasm-style trials that are not the textbook design
+from breederlab.simulation.synthetic import simulate_augmented_flexible  # noqa: E402
+
+# very unequal blocks; one check absent from a block, another grown twice in a block
+simulate_augmented_flexible([4, 22, 9, 15], [[0, 1, 2], [0, 1], [0, 1, 2, 2], [0, 1, 2]], seed=71)[0].to_csv(
+    OUT / "augflex_uneven.csv", index=False)
+# different checks in different blocks, linked by shared checks
+simulate_augmented_flexible([8, 8, 8, 8, 8, 8], [[0, 1], [1, 2], [2, 3], [3, 0], [0, 2], [1, 3]], seed=72)[0].to_csv(
+    OUT / "augflex_linked.csv", index=False)
+# a single check, three plots in every block
+simulate_augmented_flexible([10, 6, 12, 9], [[0, 0, 0]] * 4, seed=73)[0].to_csv(
+    OUT / "augflex_single.csv", index=False)
+# no blocks at all: checks with unequal numbers of plots
+simulate_augmented_flexible([40], [[0] * 6 + [1] * 4 + [2] * 5], seed=74)[0].drop(columns="block").to_csv(
+    OUT / "augflex_noblocks.csv", index=False)
+print("flexible augmented layouts written")

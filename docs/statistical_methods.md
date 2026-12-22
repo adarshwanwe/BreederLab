@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.5.0)
+# BreederLab — statistical methods (engine v0.6.0)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **CRD**, the **RCBD** (also called RBD), the
@@ -139,8 +139,30 @@ Randomisation within blocks. Single-environment σ²g includes σ²GE.
 
 ## 4. Augmented RCBD — `experimental_designs/augmented_rcbd.py`
 
-**Layout.** b blocks. c checks, each once in every block. t tests, each
-once in total.
+**Standard layout.** b blocks. c checks, each once in every block. t tests, each
+once in total. The tests can be any unreplicated material: germplasm accessions,
+breeding lines, mutants, hybrids, clones.
+
+**Other layouts.** The same least-squares analysis covers them, and each departure is
+flagged. The error df is always N − (c + t) − b + (number of connected groups of blocks).
+- Blocks with any number of tests, equal or not.
+- Any number of checks from one upwards. One check grown once per block leaves no error
+  df; the app says so and offers the remedies (no blocks, more checks, or repetition
+  within blocks). With checks repeated in a block, MS_E pools within-block variation
+  with Block × Check.
+- Checks missing from some blocks, or different checks in different blocks, as long as
+  shared checks link the blocks. Unlinked groups are BLOCKING (NOT_CONNECTED).
+- Blocks without checks: their tests stay in the ANOVA, but their adjusted means are not
+  estimable and are reported as missing. LS means average over the linked blocks.
+- No blocks (augmented CRD): one-way model. MS_E is the variation between plots of the
+  same check, adjusted means equal raw means, and field trends go into the error.
+
+**Computation.** Entries are absorbed (`statistical_analysis/absorption.py`): sweeping out
+entry means leaves information only in replicated entries, so the cost is O(n b²) instead of
+O(n v²). 5,000 accessions take well under a second. SS(Test) = ‖(M₀ − M₁)y‖², where M₀ and
+M₁ are the residual projections before and after tests; tr(Z′(P₁ − P₀)Z) = tr(Z′Z) − ‖Q₀′Z‖²
+gives the exact k. Checked against a dense fit on 60 random irregular layouts and against
+R `lm`/`emmeans` on four (`tests/golden/data/augflex_*.csv`).
 
 **Model.** yᵢⱼ = μ + τᵢ + βⱼ + eᵢⱼ. τ is split into checks (c − 1 df),
 tests (t − 1) and tests vs checks (1).

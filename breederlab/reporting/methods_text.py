@@ -63,7 +63,7 @@ METHODS = {
         ],
     },
     "augmented": {
-        "title": "Augmented Randomized Complete Block Design (Federer)",
+        "title": "Augmented design (Federer): augmented RCBD, or augmented CRD without blocks",
         "model": "y_ij = μ + τ_i + β_j + e_ij;  τ split into checks (c−1 df), tests (t−1 df), "
                  "tests vs checks (1 df)",
         "effects": [
@@ -74,13 +74,17 @@ METHODS = {
         "formulas": [
             "Error is estimated from the checks only (Block × Check): df_E = (b−1)(c−1) in the "
             "standard layout. Unreplicated tests are never used as replicates.",
+            "Any layout: blocks of unequal size, one or many checks, checks repeated in, missing from or "
+            "differing between blocks. Least squares throughout, with df_E = N − entries − blocks + groups of "
+            "connected blocks. Without blocks (augmented CRD) the block term is dropped, values are not "
+            "adjusted, and MS_E is the variation between plots of the same check.",
             "ANOVA I (treatments adjusted): Block (ignoring treatments); Treatment (eliminating "
             "blocks) = Check + Test vs Check + Test (adjusted for blocks, checks, test-vs-check).",
             "ANOVA II (blocks adjusted): Treatment (ignoring blocks) = Check + Test + Test vs "
             "Check; Block (eliminating treatments).",
             "Every F-test uses MS_E on df_E.",
-            "Adjusted test mean = y − r_j, where r_j = (mean of checks in block j) − (mean of all check plots).",
-            "SE(d): two checks √(2MS_E/b); two tests, same block √(2MS_E); two tests, different "
+            "Standard layout: adjusted test mean = y − r_j, where r_j = (mean of checks in block j) − (mean of all check plots).",
+            "Standard layout SE(d): two checks √(2MS_E/b); two tests, same block √(2MS_E); two tests, different "
             "blocks √(2MS_E(1+1/c)); test vs check √(MS_E(1+1/b+1/c−1/(bc))). The engine computes "
             "them pair by pair from the least-squares covariance.",
             "σ²g (tests, default) = (MS_T,adj − MS_E) / k, with k from Henderson Method III "

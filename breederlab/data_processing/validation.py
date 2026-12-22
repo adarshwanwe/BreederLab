@@ -52,7 +52,8 @@ def robust_z(x: pd.Series) -> pd.Series:
 
 def validate_dataset(df: pd.DataFrame, *, genotype: str | None = None, block: str | None = None,
                      traits: list[str] | None = None, invalid_cells: pd.DataFrame | None = None,
-                     missing_code_counts: dict | None = None) -> ValidationReport:
+                     missing_code_counts: dict | None = None, allow_repeats: bool = False) -> ValidationReport:
+    """`allow_repeats`: an entry may occur more than once in a block (checks of an augmented design)."""
     traits = traits or []
     flags: list[Flag] = []
     cols = []
@@ -85,7 +86,11 @@ def validate_dataset(df: pd.DataFrame, *, genotype: str | None = None, block: st
         cnt = df.groupby([genotype, block], dropna=True).size().rename("count").reset_index()
         dup_cells = cnt[cnt["count"] > 1]
         if len(dup_cells):
-            flags.append(Flag("DUPLICATE_DESIGN_CELLS", Severity.BLOCKING,
+            flags.append(Flag("REPEATED_DESIGN_CELLS", Severity.INFO,
+                              f"{len(dup_cells)} entry x block combination(s) occur more than once. This is "
+                              "correct for checks repeated within a block; otherwise look for a double entry.")
+                         if allow_repeats else
+                         Flag("DUPLICATE_DESIGN_CELLS", Severity.BLOCKING,
                               f"{len(dup_cells)} genotype x block combination(s) occur more than once."))
 
     inv = invalid_cells if invalid_cells is not None else pd.DataFrame(columns=["row", "column", "value"])

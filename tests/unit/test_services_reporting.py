@@ -60,7 +60,7 @@ def test_figures_build(run):
     figs = [plots.ranking_figure(tr, design), plots.ranking_figure(tr, design, top_n=10),
             plots.distribution_figure(df, spec.traits[0]),
             plots.by_block_figure(df, spec.traits[0], "genotype" if design == "crd" else "block",
-                                  "type" if design == "augmented" else None),
+                                  svc.check_mask(df, spec) if design == "augmented" else None),
             plots.residual_figures(tr), plots.variance_components_figure(res)]
     if design == "augmented":
         figs.append(plots.block_effects_figure(tr))

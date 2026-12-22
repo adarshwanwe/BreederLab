@@ -95,13 +95,16 @@ def tocher(D2: pd.DataFrame) -> pd.Series:
             break
         members = [a, b]
         unassigned -= {a, b}
+        to_members = D[:, a] + D[:, b]  # running sum of D² from every genotype to the members
+        within = float(D[a, b])  # running sum of D² over pairs of members
         while unassigned:
-            cand = sorted(unassigned)
-            avg = np.array([D[g, members].mean() for g in cand])
-            best = cand[int(np.argmin(avg))]
-            trial = members + [best]
-            intra = D[np.ix_(trial, trial)][np.triu_indices(len(trial), 1)].mean()
+            cand = np.array(sorted(unassigned))
+            best = int(cand[np.argmin(to_members[cand] / len(members))])
+            m = len(members) + 1
+            intra = (within + float(to_members[best])) / (m * (m - 1) / 2)
             if intra <= theta:
+                within += float(to_members[best])
+                to_members = to_members + D[:, best]
                 members.append(best)
                 unassigned.discard(best)
             else:

@@ -16,7 +16,13 @@ import pandas as pd
 
 from breederlab.core.results import DesignResult
 from breederlab.experimental_designs.alpha_lattice import AlphaLatticeSpec, analyse_alpha_lattice
-from breederlab.experimental_designs.augmented_rcbd import AugmentedRCBDSpec, analyse_augmented_rcbd
+from breederlab.experimental_designs.augmented_rcbd import (
+    AugmentedRCBDSpec,
+    _is_check,
+    analyse_augmented_rcbd,
+    detect_checks,
+    layout_summary,
+)
 from breederlab.experimental_designs.crd import CRDSpec, analyse_crd
 from breederlab.experimental_designs.rcbd import RCBDSpec, analyse_rcbd
 from breederlab.simulation.synthetic import simulate_augmented, simulate_crd, simulate_rcbd
@@ -46,10 +52,11 @@ DESIGNS: dict[str, DesignInfo] = {
         "Genotype",
         "All genotypes are replicated once in every block (replication)."),
     "augmented": DesignInfo(
-        "augmented", "Augmented RCBD (Federer)", AugmentedRCBDSpec, analyse_augmented_rcbd, "entry",
+        "augmented", "Augmented design (Federer)", AugmentedRCBDSpec, analyse_augmented_rcbd, "entry",
         "Treatment (eliminating blocks)",
-        "Checks are repeated in every block and test entries appear once. Error is "
-        "estimated from the checks."),
+        "For any unreplicated material: germplasm accessions, breeding lines, mutants, hybrids or clones. "
+        "Test entries appear once; one or more checks are repeated. Blocks can be of any size, equal or "
+        "not. Error is estimated from the checks."),
     "alpha": DesignInfo(
         "alpha", "Alpha lattice (resolvable incomplete blocks)", AlphaLatticeSpec, analyse_alpha_lattice,
         "genotype", "Genotype (adjusted for blocks)",
@@ -66,6 +73,11 @@ def run_analysis(data: pd.DataFrame, design: str, spec) -> DesignResult:
     return DESIGNS[design].run(data, spec)
 
 
+def check_mask(data: pd.DataFrame, spec) -> pd.Series:
+    """True for the check plots of an augmented design."""
+    return _is_check(data, spec)
+
+
 def spec_key(spec) -> str:
     """Stable string for caching."""
     return json.dumps(spec.model_dump(), sort_keys=True, default=str)
@@ -75,7 +87,7 @@ def _effect_row(result: DesignResult, trait: str):
     tab = result[trait].anova[0]
     for r in tab.rows:
         if r.source in ("Genotype", "Genotype (eliminating blocks)", "Treatment (eliminating blocks)",
-                        "Genotype (adjusted for blocks)"):
+                        "Treatment", "Genotype (adjusted for blocks)"):
             return r
     raise KeyError("no genotype/treatment row")
 
@@ -181,11 +193,15 @@ def example_dataset(design: str, seed: int = 7) -> pd.DataFrame:
     df["plant_height"] = [60 + g[e] + b[bl] + rng.normal(0, np.sqrt(6))
                           for e, bl in zip(df["entry"], df["block"])]
     idx = {e: i for i, e in enumerate(entries)}
-    df = _example_groups(df, "entry", df["entry"].map(idx).to_numpy(), is_check=(df["type"] == "check").to_numpy())
+    i, chk = df["entry"].map(idx).to_numpy(), (df["type"] == "check").to_numpy()
+    # simulated passport columns (no effect on the traits), so the group figures can be shown
+    df["origin"] = np.where(chk, "Check", np.array(["South Asia", "East Africa", "West Africa"])[i % 3])
+    df["material"] = np.where(chk, "Check", np.array(["Landrace", "Breeding line"])[(i // 3) % 2])
+    df["entry"] = [e if c else f"ACC{e[1:]}" for e, c in zip(df["entry"], chk)]
     return df.round(2)
 
 
-def _example_groups(df: pd.DataFrame, entity: str, index, is_check=None) -> pd.DataFrame:
+def _example_groups(df: pd.DataFrame, entity: str, index) -> pd.DataFrame:
     """Simulated grouping columns (one value per genotype) so the figure catalogue's group figures can be
     shown on the examples. They carry no effect on the simulated traits."""
     doses = np.array(["EMS 0.25%", "EMS 0.50%", "Gamma 300 Gy", "Gamma 400 Gy"])
@@ -194,8 +210,6 @@ def _example_groups(df: pd.DataFrame, entity: str, index, is_check=None) -> pd.D
     df = df.copy()
     df["treatment"] = doses[index % 4]
     df["parent"] = parents[(index // 4) % 2]
-    if is_check is not None:
-        df.loc[is_check, ["treatment", "parent"]] = "Check"
     return df
 
 

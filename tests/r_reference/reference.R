@@ -151,6 +151,43 @@ for (nm in c("aug_standard", "aug_large", "aug_missing_check")) {
   }
   write_json(out, file.path(OUT, paste0(nm, ".json")), auto_unbox = TRUE, digits = NA)
 }
+# ------------------------------------------------------------ Augmented designs of any shape
+hat0 <- function(X) { q <- qr(X); Q <- qr.Q(q)[, seq_len(q$rank), drop = FALSE]; Q %*% t(Q) }
+for (nm in c("augflex_uneven", "augflex_linked", "augflex_single", "augflex_noblocks")) {
+  d <- read.csv(file.path(DATA, paste0(nm, ".csv")), stringsAsFactors = TRUE)
+  hb <- "block" %in% names(d)
+  chk <- d$type == "check"
+  d$grp <- factor(ifelse(chk, as.character(d$entry), "TEST"))
+  full <- if (hb) lm(yield ~ block + entry, data = d) else lm(yield ~ entry, data = d)
+  red <- if (hb) lm(yield ~ block + grp, data = d) else lm(yield ~ grp, data = d)
+  cmp <- anova(red, full)                      # tests after blocks, checks, test vs check
+  X1 <- model.matrix(red); X2 <- model.matrix(full)
+  Z <- model.matrix(~ 0 + entry, d)[, levels(d$entry) %in% unique(as.character(d$entry[!chk]))]
+  k <- sum(diag(t(Z) %*% (hat0(X2) - hat0(X1)) %*% Z)) / cmp$Df[2]
+  a <- anova(full); mse <- a["Residuals", "Mean Sq"]
+  ps <- pair_se(full, "entry"); pp <- ps$pairs
+  is_c <- tapply(chk, d$entry, `[`, 1)
+  bl <- if (hb) tapply(as.character(d$block), d$entry, `[`, 1) else NULL
+  pp$type <- ifelse(is_c[pp$a] & is_c[pp$b], "two checks",
+             ifelse(is_c[pp$a] | is_c[pp$b], "test vs check",
+             if (hb) ifelse(bl[pp$a] == bl[pp$b], "two tests, same block", "two tests, different blocks")
+             else "two tests"))
+  st <- do.call(rbind, lapply(split(pp$se, as.vector(pp$type)), function(x)
+    data.frame(mean = mean(x), min = min(x), max = max(x), n = length(x))))
+  st$type <- rownames(st)
+  out <- list(df_error = a["Residuals", "Df"], mse = mse,
+              ss_entry_adj = a["entry", "Sum Sq"], df_entry = a["entry", "Df"],
+              ss_test = cmp$`Sum of Sq`[2], df_test = cmp$Df[2], k = k,
+              sigma2_g = (cmp$`Sum of Sq`[2] / cmp$Df[2] - mse) / k,
+              ls_means = data.frame(entry = as.character(ps$emm$entry), ls_mean = ps$emm$emmean, se = ps$emm$SE),
+              se_d = st)
+  if (hb) out$ss_block_elim <- anova(lm(yield ~ entry + block, data = d))["block", "Sum Sq"]
+  if (hb) {
+    f <- full; d$q <- (fitted(f) - mean(fitted(f)))^2
+    out$tukey_f <- anova(lm(yield ~ block + entry + q, data = d))["q", "F value"]
+  }
+  write_json(out, file.path(OUT, paste0(nm, ".json")), auto_unbox = TRUE, digits = NA)
+}
 cat("R reference values written to", OUT, "\n")
 cat(R.version.string, "| emmeans", as.character(packageVersion("emmeans")),
     "| lme4", as.character(packageVersion("lme4")), "\n")

@@ -104,6 +104,9 @@ def _mat(df: pd.DataFrame, first: str = "Trait") -> pd.DataFrame:
     return df.reset_index().rename(columns={"index": first})
 
 
+MAX_D2_GENOTYPES = 300
+
+
 def _extras_sheets(wb, used, ex: dict) -> None:
     if not ex:
         return
@@ -167,7 +170,11 @@ def _extras_sheets(wb, used, ex: dict) -> None:
         _autowidth(ws)
         if "D2" in mv:
             ws = wb.create_sheet(_sheet_name("", "D2 matrix", used))
-            _write_df(ws, _mat(mv["D2"], "Genotype"), 1)
+            if len(mv["D2"]) <= MAX_D2_GENOTYPES:
+                _write_df(ws, _mat(mv["D2"], "Genotype"), 1)
+            else:  # millions of cells would make the workbook unusable
+                _text(ws, 1, 1, f"The D² matrix of {len(mv['D2'])} genotypes is not written (limit "
+                                f"{MAX_D2_GENOTYPES}). Memberships and cluster distances are on the Clusters sheet.")
     if ex.get("notes"):
         ws = wb.create_sheet(_sheet_name("", "Not computed", used))
         _text_block(ws, 1, "Analyses not computed", ex["notes"])

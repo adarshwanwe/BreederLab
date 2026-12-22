@@ -99,9 +99,10 @@ def distribution_figure(data: pd.DataFrame, trait: str) -> go.Figure:
     return fig
 
 
-def by_block_figure(data: pd.DataFrame, trait: str, block: str, type_col: str | None = None,
+def by_block_figure(data: pd.DataFrame, trait: str, block: str, is_check: pd.Series | None = None,
                     what: str = "block") -> go.Figure:
-    """Plot values by block, or by another grouping named in `what` (genotype in a CRD)."""
+    """Plot values by block, or by another grouping named in `what` (genotype in a CRD).
+    `is_check`: boolean per row, marking the check plots of an augmented design."""
     fig = go.Figure()
     d = data.dropna(subset=[trait])
     order = sorted(d[block].astype(str).unique())
@@ -109,8 +110,8 @@ def by_block_figure(data: pd.DataFrame, trait: str, block: str, type_col: str | 
                          boxpoints="all", jitter=0.35, pointpos=0, line=dict(width=1.5),
                          fillcolor="rgba(37,125,224,0.10)", showlegend=False,
                          hovertemplate=f"{what.capitalize()} %{{x}}<br>%{{y}}<extra></extra>"))
-    if type_col and type_col in d:
-        chk = d[d[type_col] == "check"]
+    if is_check is not None:
+        chk = d[is_check.loc[d.index].to_numpy(bool)]
         fig.add_trace(go.Scatter(x=chk[block].astype(str), y=chk[trait], mode="markers", name="Checks",
                                  marker=dict(color=ORANGE, symbol="diamond", size=9,
                                              line=dict(color="white", width=1.5)),
@@ -128,7 +129,7 @@ def block_effects_figure(tr: TraitResult) -> go.Figure:
                            marker_line=dict(color="white", width=2),
                            hovertemplate="Block %{x}<br>effect %{y:.3f}<extra></extra>"))
     fig.add_hline(y=0, line=dict(color="#999999", width=1))
-    _layout(fig, f"{tr.trait}: estimated block effects (sum to zero, from checks)", height=340)
+    _layout(fig, f"{tr.trait}: estimated block effects (sum to zero)", height=340)
     fig.update_xaxes(type="category", showgrid=False, title_text="block")
     fig.update_yaxes(title_text="effect")
     return fig

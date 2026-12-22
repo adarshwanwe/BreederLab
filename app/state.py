@@ -125,7 +125,7 @@ def numeric_columns(df: pd.DataFrame) -> list[str]:
 def current_spec():
     r = st.session_state.roles
     d = st.session_state.design
-    if not r.get("entity") or not r.get("traits") or (d != "crd" and not r.get("block")):
+    if not r.get("entity") or not r.get("traits") or (d not in ("crd", "augmented") and not r.get("block")):
         return None
     try:
         if d == "crd":
@@ -139,12 +139,13 @@ def current_spec():
                 return None
             return svc.build_spec("alpha", genotype=r["entity"], replication=r["replication"], block=r["block"],
                                   traits=r["traits"], alpha=r.get("alpha", 0.05))
-        if r.get("check_mode", "column") == "column":
-            return svc.build_spec("augmented", entry=r["entity"], block=r["block"], traits=r["traits"],
-                                  entry_type=r.get("entry_type"), check_value=str(r.get("check_value", "check")),
-                                  alpha=r.get("alpha", 0.05))
-        return svc.build_spec("augmented", entry=r["entity"], block=r["block"], traits=r["traits"],
-                              checks=[str(c) for c in r.get("checks", [])], alpha=r.get("alpha", 0.05))
+        common = dict(entry=r["entity"], block=r.get("block"), traits=r["traits"], alpha=r.get("alpha", 0.05))
+        mode = r.get("check_mode", "column")
+        if mode == "column":
+            return svc.build_spec("augmented", **common, entry_type=r.get("entry_type"),
+                                  check_value=r.get("check_value", "check"))
+        checks = svc.detect_checks(analysis_data()[r["entity"]]) if mode == "auto" else r.get("checks", [])
+        return svc.build_spec("augmented", **common, checks=[str(c) for c in checks])
     except (ValueError, BreederLabError):
         return None
 
@@ -175,7 +176,8 @@ def validation(df: pd.DataFrame):
     return validate_dataset(df, genotype=r.get("entity"), block=block, traits=r.get("traits", []),
                             invalid_cells=t.invalid_cells if not st.session_state.invalid_to_missing else
                             t.invalid_cells[~t.invalid_cells["column"].isin(st.session_state.invalid_to_missing)],
-                            missing_code_counts=t.missing_code_counts)
+                            missing_code_counts=t.missing_code_counts,
+                            allow_repeats=st.session_state.design == "augmented")
 
 
 def result_is_current() -> bool:

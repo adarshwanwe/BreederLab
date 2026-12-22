@@ -180,7 +180,60 @@ def test_r_fixtures_reproducible(tmp_path):
                    capture_output=True)
     committed = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (HERE / "expected").glob("*.json")}
     fresh = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("*.json")}
-    assert fresh == committed
+    assert set(fresh) == set(committed)
+    for name in committed:
+        assert_same_json(fresh[name], committed[name], name)
+
+
+def assert_same_json(a, b, where=""):
+    """Equal up to rounding: another BLAS changes the last digits of R's own output."""
+    if isinstance(b, dict):
+        assert set(a) == set(b), where
+        for k in b:
+            assert_same_json(a[k], b[k], f"{where}.{k}")
+    elif isinstance(b, list):
+        assert len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b)):
+            assert_same_json(x, y, f"{where}[{i}]")
+    elif isinstance(b, (int, float)) and not isinstance(b, bool):
+        assert a == pytest.approx(b, rel=1e-8, abs=1e-9), where
+    else:
+        assert a == b, where
+
+
+@pytest.mark.parametrize("name", ["augflex_uneven", "augflex_linked", "augflex_single", "augflex_noblocks"])
+def test_flexible_augmented_against_r(name):
+    """Unequal blocks, checks missing / repeated / different by block, one check, no blocks."""
+    data, ref = load(name)
+    hb = "block" in data
+    res = analyse_augmented_rcbd(data, AugmentedRCBDSpec(entry="entry", block="block" if hb else None,
+                                                         traits=["yield"], entry_type="type"))["yield"]
+    t1 = res.anova[0]
+    assert (res.error_df, res.error_ms) == (ref["df_error"], pytest.approx(ref["mse"], rel=RTOL))
+    trt = t1.row("Treatment (eliminating blocks)" if hb else "Treatment")
+    assert (trt.df, trt.ss) == (ref["df_entry"], pytest.approx(ref["ss_entry_adj"], rel=RTOL))
+    tst = t1.row("    Test (elim. blocks, checks, test vs check)" if hb else "    Test")
+    assert (tst.df, tst.ss) == (ref["df_test"], pytest.approx(ref["ss_test"], rel=RTOL))
+    vc = res.variance_components[0]
+    assert vc.ems_coefficient == pytest.approx(ref["k"], rel=1e-9)
+    assert vc.sigma2_g == pytest.approx(ref["sigma2_g"], rel=1e-8)
+    if hb:
+        assert res.anova[1].row("Block (eliminating treatments)").ss == pytest.approx(ref["ss_block_elim"], rel=RTOL)
+        tk = res.extra["tukey_nonadditivity"]
+        if name == "augflex_single":  # one check: no check x block table, so the test does not exist
+            assert tk is None
+        else:
+            assert tk.statistic == pytest.approx(ref["tukey_f"], rel=1e-6)
+    else:
+        assert len(res.anova) == 1 and "block_effects" not in res.extra
+    lsm = pd.DataFrame(ref["ls_means"]).set_index("entry")
+    ours = res.means.set_index("entry").loc[lsm.index]
+    np.testing.assert_allclose(ours["adjusted_mean"], lsm["ls_mean"], rtol=1e-9)
+    np.testing.assert_allclose(ours["se_mean"], lsm["se"], rtol=1e-8)
+    rse = pd.DataFrame(ref["se_d"]).set_index("type")
+    se = res.standard_errors.set_index("comparison").loc[rse.index]
+    for a, b in (("se_d", "mean"), ("se_d_min", "min"), ("se_d_max", "max"), ("n_pairs", "n")):
+        np.testing.assert_allclose(se[a], rse[b], rtol=1e-8)
 
 
 # ------------------------------------------------------------ Diagnostics

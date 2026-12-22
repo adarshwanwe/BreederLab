@@ -193,3 +193,67 @@ def test_figure_catalogue_page(design):
     assert "README.txt" in names and any(n.endswith(".png") for n in names)
     assert any(n.startswith("tables/") and n.endswith(".csv") for n in names)
     assert "SIMULATED" in z.read("README.txt").decode()
+
+
+# ------------------------------------------------------------ augmented design with any material and layout
+def _with_table(df):
+    from breederlab.data_processing.io import read_table
+
+    at = _fresh()
+    at.session_state["raw"] = read_table(df.to_csv(index=False).encode(), "germplasm.csv")
+    at.session_state["design"] = "augmented"
+    at.session_state["roles"] = {}
+    at.switch_page("views/design.py").run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _all_pages(at):
+    next(b for b in at.button if b.label == "Run analysis").click().run()
+    assert not at.exception, at.exception
+    for page in ("results", "genetics", "association", "multivariate", "plots", "figures", "reports"):
+        at.switch_page(f"views/{page}.py").run()
+        assert not at.exception, (page, at.exception)
+    next(b for b in at.button if b.label == "Build PDF").click().run()
+    assert not at.exception, at.exception
+    return at.session_state["result"]
+
+
+def _germplasm(tests, checks, seed=5):
+    import numpy as np
+
+    from breederlab.simulation.synthetic import simulate_augmented_flexible
+
+    df, _ = simulate_augmented_flexible(tests, checks, seed=seed)
+    rng = np.random.default_rng(seed)
+    df["days_to_flower"] = (60 - 0.3 * df["yield"] + rng.normal(0, 2, len(df))).round(1)
+    df["pods"] = (20 + 0.5 * df["yield"] + rng.normal(0, 3, len(df))).round(1)
+    return df.rename(columns={"entry": "Accession No", "block": "Blk"})
+
+
+def test_germplasm_file_without_a_check_column_finds_checks_by_itself():
+    df = _germplasm([7, 20, 12, 15], [[0, 1, 2, 3, 3]] * 4).drop(columns="type")
+    at = _with_table(df)
+    roles = at.session_state["roles"]
+    assert (roles["entity"], roles["block"], roles["check_mode"]) == ("Accession No", "Blk", "auto")
+    shown = {m.label: m.value for m in at.metric}
+    assert (shown["Checks"], shown["Test entries"], shown["Blocks"]) == ("4", "54", "4")
+    res = _all_pages(at)
+    assert shown["Error df"] == str(res["yield"].error_df)
+
+
+def test_single_check_without_blocks_through_the_app():
+    df = _germplasm([12] * 6, [[0]] * 6)
+    at = _with_table(df)
+    assert any("without blocks" in e.value for e in at.error)  # says what to do
+    next(s for s in at.selectbox if s.label == "Block column").set_value("(no blocks)").run()
+    assert not at.exception and not at.error
+    assert _all_pages(at).design == "Augmented CRD (no blocks)"
+
+
+def test_checks_written_in_different_ways_are_all_offered():
+    df = _germplasm([10] * 5, [[0, 1, 2]] * 5)
+    df["type"] = df["Accession No"].map({"Check1": "Check", "Check2": "check", "Check3": "Control"}).fillna("accession")
+    at = _with_table(df)
+    assert at.session_state["roles"]["check_value"] == ["Check", "Control", "check"]
+    assert {m.label: m.value for m in at.metric}["Checks"] == "3"

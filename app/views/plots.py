@@ -2,6 +2,7 @@ import streamlit as st
 
 import state
 import ui
+from breederlab.services import analysis as svc
 from breederlab.visualization import plots
 
 ui.page_header("Plots", "Interactive figures. Hover for values; use the toolbar to zoom or save as PNG.")
@@ -39,11 +40,14 @@ with t2:
     st.plotly_chart(plots.distribution_figure(data, trait), config=cfg, width="stretch")
     if design == "crd":
         by = plots.by_block_figure(data, trait, roles["entity"], what="genotype")
-    else:
+    elif roles.get("block"):
         by = plots.by_block_figure(data, trait, roles["block"],
-                                   roles.get("entry_type") if design == "augmented" else None)
-    st.plotly_chart(by, config=cfg, width="stretch")
-    if design == "augmented":
+                                   svc.check_mask(data, state.current_spec()) if design == "augmented" else None)
+    else:
+        by = None  # augmented design without blocks
+    if by is not None:
+        st.plotly_chart(by, config=cfg, width="stretch")
+    if "block_effects" in tr.extra:
         st.plotly_chart(plots.block_effects_figure(tr), config=cfg, width="stretch")
 with t3:
     st.plotly_chart(plots.residual_figures(tr), config=cfg, width="stretch")

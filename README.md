@@ -1,4 +1,4 @@
-# BreederLab (v0.5.0)
+# BreederLab (v0.6.0)
 
 [![Open the app](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://breederlab-adarsh.streamlit.app/)
 
@@ -24,7 +24,9 @@ Real output from BreederLab (simulated trial, hence the stamp). **[See the full 
 </p>
 
 **Implemented:** data upload and validation; CRD (equal or unequal replication);
-RBD / RCBD; augmented RCBD (Federer);
+RBD / RCBD; augmented designs (Federer) for any unreplicated material (germplasm accessions,
+breeding lines, mutants, hybrids), with any number of entries, blocks of any size, and one or
+more checks;
 alpha lattice (intra-block ANOVA and REML; reproduces the AdarshAlphaLattice
 R package); residual diagnostics; genetic parameters (GCV, PCV, ECV, h², GA,
 GAM); genotypic, phenotypic and environmental correlations; path analysis;
@@ -81,7 +83,9 @@ and Plotly 7.2. The target is Python 3.11 or later.
    explicitly convert invalid entries to missing, and that change is logged.
 2. **Design & analysis.** Choose CRD, RBD / RCBD, augmented RCBD or alpha lattice, map
    the genotype (or entry), replication, block and check columns, pick traits
-   and α, review the layout check, then run.
+   and α, review the layout check, then run. For an augmented design, checks can be
+   marked by a column (one or several words), picked from a list, or found
+   automatically as the entries grown more than once; the block column is optional.
 3. **Results.** A summary across traits; for each trait: ANOVA tables,
    adjusted means, SE(d)/CD, variance components (with method and basis),
    diagnostics and warnings.
@@ -171,6 +175,6 @@ GitHub's "Cite this repository" button gives the reference from
 [CITATION.cff](CITATION.cff):
 
 > Wanwe, A. (2026). *BreederLab: a statistical analysis platform for plant breeding
-> field trials* (Version 0.5.0) [Computer software].
+> field trials* (Version 0.6.0) [Computer software].
 > https://github.com/adarshwanwe/BreederLab
 
