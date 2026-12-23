@@ -32,11 +32,12 @@ Cluster summaries
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.spatial import cKDTree
 from scipy.spatial.distance import squareform
 
 from breederlab.core.flags import Flag, Severity
@@ -115,11 +116,127 @@ def tocher(D2: pd.DataFrame) -> pd.Series:
     return s
 
 
+def tocher_points(Y: pd.DataFrame) -> pd.Series:
+    """`tocher` from Rao's uncorrelated variables Y instead of the n x n matrix of D² values
+    (D² = squared Euclidean distance between rows of Y). Same rule and same clusters, with
+    memory proportional to n, so thousands of genotypes can be grouped."""
+    X = Y.to_numpy(float)
+    X = X - X.mean(axis=0)
+    n = len(X)
+    sq = np.sum(X ** 2, axis=1)
+
+    def nearest(idx):
+        """Nearest other point within idx, as (distance², position in idx)."""
+        dist, pos = cKDTree(X[idx]).query(X[idx], k=2)
+        own = pos[:, 0] == np.arange(len(idx))  # duplicates may be returned in either order
+        return dist[:, 1] ** 2, np.where(own, pos[:, 1], pos[:, 0])
+
+    if n < 2:
+        out = pd.Series(np.ones(n, int), index=Y.index, name="cluster")
+        out.attrs["theta"] = 0.0
+        return out
+    nn2, nn = nearest(np.arange(n))
+    theta = float(nn2.max())
+    free = np.ones(n, bool)
+    labels = np.zeros(n, dtype=int)
+    c = 0
+    while free.any():
+        c += 1
+        pool = np.flatnonzero(free)
+        if len(pool) == 1:
+            labels[pool[0]] = c
+            break
+        stale = pool[~free[nn[pool]]]  # their nearest neighbour has joined a cluster
+        if len(stale):
+            tree = cKDTree(X[pool])
+            dist, pos = tree.query(X[stale], k=2)
+            own = pool[pos[:, 0]] == stale
+            nn[stale] = pool[np.where(own, pos[:, 1], pos[:, 0])]
+            nn2[stale] = dist[:, 1] ** 2
+        a = pool[np.argmin(nn2[pool])]
+        b = nn[a]
+        if nn2[a] > theta * (1 + 1e-12):  # nearest remaining pair too far apart: all remaining are solitary
+            labels[pool] = np.arange(c, c + len(pool))
+            break
+        members = [a, b]
+        free[[a, b]] = False
+        total, ssq, within = X[a] + X[b], sq[a] + sq[b], float(nn2[a])
+        while free.any():
+            m = len(members)
+            to_members = np.where(free, m * sq + ssq - 2 * (X @ total), np.inf)  # sum of D² to the members
+            best = int(np.argmin(to_members))
+            if (within + to_members[best]) / ((m + 1) * m / 2) > theta:
+                break
+            within += float(to_members[best])
+            members.append(best)
+            free[best] = False
+            total, ssq = total + X[best], ssq + sq[best]
+        labels[members] = c
+    out = pd.Series(labels, index=Y.index, name="cluster")
+    out.attrs["theta"] = theta
+    return out
+
+
+def ward_linkage(X: np.ndarray) -> np.ndarray:
+    """Ward linkage of the rows of X in scipy's format, by the nearest-neighbour chain on cluster
+    centroids (Murtagh 1983). Same tree as scipy's `linkage(X, "ward")`, which stores all n(n-1)/2
+    distances (400 MB for 10,000 genotypes); this needs only the centroids."""
+    n = len(X)
+    cen = np.vstack([X])
+    size = np.ones(n)
+    active = np.ones(n, bool)
+    chain: list[int] = []
+    merges = np.empty((n - 1, 3))
+    for step in range(n - 1):
+        if not chain:
+            chain.append(int(np.argmax(active)))
+        while True:
+            x = chain[-1]
+            d = np.sum((cen - cen[x]) ** 2, axis=1) * (2 * size * size[x] / (size + size[x]))
+            d[~active] = np.inf
+            d[x] = np.inf
+            y = int(np.argmin(d))
+            if len(chain) > 1 and d[chain[-2]] <= d[y]:  # reciprocal nearest neighbours
+                y = chain[-2]
+                break
+            chain.append(y)
+        chain = chain[:-2]
+        lo, hi = min(x, y), max(x, y)
+        merges[step] = lo, hi, np.sqrt(d[y])
+        cen[hi] = (size[x] * cen[x] + size[y] * cen[y]) / (size[x] + size[y])
+        size[hi] = size[x] + size[y]
+        active[lo] = False
+    # sort merges by height and number the clusters as scipy does (union-find)
+    merges = merges[np.argsort(merges[:, 2], kind="stable")]
+    parent, count = np.arange(2 * n - 1), np.ones(2 * n - 1)
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    Z = np.empty((n - 1, 4))
+    for i, (p, q, h) in enumerate(merges):
+        a, b = sorted((find(int(p)), find(int(q))))
+        parent[a] = parent[b] = n + i
+        count[n + i] = count[a] + count[b]
+        Z[i] = a, b, h, count[n + i]
+    return Z
+
+
+WARD_PAIRWISE_MAX = 2000
+
+
+def _ward_tree(Z: np.ndarray) -> np.ndarray:
+    return linkage(Z, method="ward", metric="euclidean") if len(Z) <= WARD_PAIRWISE_MAX else ward_linkage(Z)
+
+
 def ward(X: pd.DataFrame, k: int, standardise: bool = True) -> tuple[pd.Series, np.ndarray]:
     Z = X.to_numpy(float)
     if standardise:
         Z = (Z - Z.mean(axis=0)) / Z.std(axis=0, ddof=1)
-    link = linkage(Z, method="ward", metric="euclidean")
+    link = _ward_tree(Z)
     lab = fcluster(link, t=k, criterion="maxclust")
     return pd.Series(relabel_by_size(lab), index=X.index, name="cluster"), link
 
@@ -154,10 +271,40 @@ def summarise(method: str, membership: pd.Series, D: pd.DataFrame, means: pd.Dat
                 A[a, a] = Dm[np.ix_(ia, ia)][np.triu_indices(len(ia), 1)].mean() if len(ia) > 1 else 0.0
             else:
                 A[a, b] = Dm[np.ix_(ia, ib)].mean()
-    names = [f"Cluster {c}" for c in cl]
+    return _cluster_result(method, membership, A, means, distance, link)
+
+
+MAX_CLUSTER_TABLE = 100  # clusters in the table of intra- and inter-cluster distances (largest first)
+
+
+def summarise_points(method: str, membership: pd.Series, P: pd.DataFrame, means: pd.DataFrame, distance: str,
+                     link=None) -> ClusterResult:
+    """`summarise` for squared Euclidean distances between rows of P, without forming them:
+    the mean over pairs from two clusters is v_a + v_b + |c_a - c_b|² with c the centroid and v the
+    mean squared distance to it; within a cluster of m genotypes it is 2 m v / (m - 1)."""
+    if membership.nunique() > MAX_CLUSTER_TABLE:  # e.g. Tocher leaving hundreds of solitary genotypes
+        big = membership.value_counts(sort=True).index[:MAX_CLUSTER_TABLE]
+        part = membership[membership.isin(big)]
+        A = summarise_points(method, part, P, means, distance).intra_inter
+        full = _cluster_result(method, membership, None, means, distance, link)
+        return replace(full, intra_inter=A)
+    X = P.loc[membership.index].to_numpy(float)
+    cl, lab = np.unique(membership.to_numpy(), return_inverse=True)
+    m = np.bincount(lab).astype(float)
+    cen = np.column_stack([np.bincount(lab, x) for x in X.T]) / m[:, None]
+    v = np.bincount(lab, np.sum((X - cen[lab]) ** 2, axis=1)) / m
+    A = v[:, None] + v[None, :] + np.maximum(
+        np.sum(cen ** 2, 1)[:, None] + np.sum(cen ** 2, 1)[None, :] - 2 * cen @ cen.T, 0)
+    np.fill_diagonal(A, np.where(m > 1, 2 * m * v / np.maximum(m - 1, 1), 0.0))
+    return _cluster_result(method, membership, A, means, distance, link)
+
+
+def _cluster_result(method, membership, A, means, distance, link) -> ClusterResult:
+    names = [f"Cluster {c}" for c in sorted(membership.unique())]
     cm = means.loc[membership.index].groupby(membership.to_numpy()).mean()
     cm.index = names
-    return ClusterResult(method, membership, pd.DataFrame(A, index=names, columns=names), cm,
+    return ClusterResult(method, membership, None if A is None else
+                         pd.DataFrame(A, index=names, columns=names), cm,
                          membership.value_counts().sort_index().rename(lambda c: f"Cluster {c}"),
                          distance, link)
 
@@ -165,11 +312,13 @@ def summarise(method: str, membership: pd.Series, D: pd.DataFrame, means: pd.Dat
 def trait_contribution(means: pd.DataFrame, W: np.ndarray) -> pd.DataFrame:
     Y = rao_transform(means, W).to_numpy(float)
     n, t = Y.shape
-    iu = np.triu_indices(n, 1)
-    diff = np.abs(Y[iu[0]] - Y[iu[1]])
-    first = np.bincount(np.argmax(diff, axis=1), minlength=t)
+    first = np.zeros(t, int)
+    for i in range(0, n - 1, 256):  # slices of pairs, so memory stays small
+        rows = np.arange(i, min(i + 256, n - 1))
+        top = np.argmax(np.abs(Y[rows][:, None, :] - Y[None, i + 1:, :]), axis=2)
+        first += np.bincount(top[np.arange(i + 1, n)[None, :] > rows[:, None]], minlength=t)
     return pd.DataFrame({"Trait": list(means.columns), "Times ranked first": first,
-                         "Contribution (%)": 100 * first / len(iu[0])})
+                         "Contribution (%)": 100 * first / (n * (n - 1) / 2)})
 
 
 def check_error_matrix(W: np.ndarray, df_e: int, n_traits: int) -> list[Flag]:

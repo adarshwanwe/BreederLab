@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.6.0)
+# BreederLab — statistical methods (engine v0.7.0)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **CRD**, the **RCBD** (also called RBD), the
@@ -269,7 +269,7 @@ In all three, σ²p = σ²g + σ²ₑ (single-plot basis).
   interpretation uses Block (eliminating treatments/genotypes).
 * **Estimability** is checked for all LS means in one batch (X⁺X formed once).
 
-## 6. Alpha lattice — `experimental_designs/alpha_lattice.py`, `statistical_analysis/reml.py`
+## 6. Alpha lattice — `experimental_designs/alpha_lattice.py`, `statistical_analysis/reml_blocks.py`
 
 Resolvable incomplete-block design: r replications, each split into incomplete blocks;
 every genotype once per replication. Single location.
@@ -277,7 +277,9 @@ every genotype once per replication. Single location.
 * **Intra-block analysis** (Henderson Method III by sequential least squares): Rep → Block(Rep)
   → Genotype (genotypes adjusted for blocks) and Rep → Genotype → Block(Rep). Exact EMS
   coefficient k = ‖Q′Z‖²_F / df for σ²g.
-* **REML** (profile likelihood, dense; refuses n > 4000): genotypes fixed (BLUEs and their
+* **REML** (profile likelihood; genotypes are absorbed, so the matrices have the size of the number of
+  incomplete blocks, up to 2,500; same likelihood as the dense `reml.py`, which the tests compare it with):
+  genotypes fixed (BLUEs and their
   covariance) and genotypes random (σ²g, BLUPs, PEV). Block variance on the boundary (0) is flagged.
   Cullis H² = 1 − v̄_BLUP/(2σ²g); Piepho–Möhring H² = σ²g/(σ²g + v̄_BLUE/2). Efficiency
   relative to RCBD = (2·MSE_RCBD/r) / v̄_BLUE, where v̄_BLUE is the mean variance of a BLUE difference.
@@ -364,3 +366,19 @@ analyses (GWAS, genomic prediction).
 - Henderson, C.R. (1953). Estimation of variance and covariance components. *Biometrics* 9: 226–252.
 - Searle, S.R. (1971). *Linear Models*. Wiley.
 - Searle, S.R., Casella, G. & McCulloch, C.E. (1992). *Variance Components*. Wiley.
+
+## Large trials
+
+The calculations are exact at every size; nothing is sampled or approximated. What changes is only how they
+are organised:
+
+* Genotypes are absorbed (swept out) in all four designs, instead of fitting one column per genotype.
+  Traits recorded on the same plots share one decomposition.
+* SE(d) over all pairs of genotypes (mean, minimum, maximum) is computed in slices of pairs. The table of
+  every pair, `extra["se_d_pairs"]`, is kept for up to 200 genotypes.
+* Tocher and Ward clustering work on coordinates, without the n × n distance matrix, and give the same
+  clusters. The D² matrix itself is offered for up to 1,000 genotypes (300 in the Excel report).
+* With more than 100 clusters, the table of inter-cluster distances holds the 100 largest.
+* Figures change form when points or names could no longer be read, and say so.
+
+`tests/unit/test_large_trials.py` checks each of these against the direct method on small random layouts.

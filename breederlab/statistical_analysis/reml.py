@@ -1,6 +1,6 @@
 r"""Restricted maximum likelihood (REML) for linear mixed models with a few
-independent random factors. Dense implementation, intended for field trials up to
-a few thousand plots.
+independent random factors. Dense reference implementation (cost n^3). The alpha
+lattice analysis uses the fast equivalent in reml_blocks.py, which is tested against this one.
 
 Model
 -----
@@ -122,6 +122,49 @@ def _profile(y, X, ZZ, logg):
     return nll, q / (n - p)
 
 
+def optimise(f, k: int):
+    """Minimise the negative REML log-likelihood over log variance ratios (k components), with
+    each component also tried at zero. Returns (scipy result, log ratios).
+
+    Three starting points are used. The tolerance is at rounding level, so the line search often
+    stops with an "abnormal" message at the optimum itself; the fit counts as converged if scipy
+    says so or if two starting points reach the same likelihood.
+    """
+    bounds = [(_LOG_G_MIN, _LOG_G_MAX)] * k
+    opts = {"ftol": 1e-15, "gtol": 1e-10, "maxiter": 500}
+    runs = []
+    for start in (0.0, -2.0, 2.0):
+        runs.append(optimize.minimize(f, np.full(k, start), method="L-BFGS-B", bounds=bounds, options=opts))
+    best = min(runs, key=lambda r: r.fun)
+    ok = bool(best.success) or sum(r.fun <= best.fun + 1e-6 for r in runs) >= 2
+    logg = best.x.copy()
+    # boundary candidates: each component exactly zero (re-optimising the others)
+    for i in range(k):
+        if k == 1:
+            val = f(np.array([_LOG_G_MIN]))
+            if val <= best.fun + 1e-10:
+                logg = np.array([_LOG_G_MIN])
+                best, ok = optimize.OptimizeResult(x=logg, fun=val), True
+            continue
+        others = [j for j in range(k) if j != i]
+
+        def fi(z, i=i, others=others):
+            lg = np.empty(k)
+            lg[i] = _LOG_G_MIN
+            lg[others] = z
+            return f(lg)
+
+        r2 = optimize.minimize(fi, logg[others], method="L-BFGS-B", bounds=[bounds[j] for j in others], options=opts)
+        if r2.fun < best.fun - 1e-10:
+            ok = ok or bool(r2.success)
+            logg = np.empty(k)
+            logg[i] = _LOG_G_MIN
+            logg[others] = r2.x
+            best = optimize.OptimizeResult(x=logg, fun=r2.fun)
+    best["success"] = ok
+    return best, logg
+
+
 def fit_reml(y: np.ndarray, X: np.ndarray, Zs: dict) -> REMLFit:
     y = np.asarray(y, float)
     n = len(y)
@@ -131,38 +174,7 @@ def fit_reml(y: np.ndarray, X: np.ndarray, Zs: dict) -> REMLFit:
     Xr = X[:, cols]
     names = list(Zs)
     ZZ = [Zs[k] @ Zs[k].T for k in names]
-    f = lambda lg: _profile(y, Xr, ZZ, lg)[0]  # noqa: E731
-    bounds = [(_LOG_G_MIN, _LOG_G_MAX)] * len(names)
-    best = None
-    for start in ([0.0] * len(names), [-2.0] * len(names), [2.0] * len(names)):
-        res = optimize.minimize(f, np.array(start), method="L-BFGS-B", bounds=bounds,
-                                options={"ftol": 1e-15, "gtol": 1e-10, "maxiter": 500})
-        if best is None or res.fun < best.fun:
-            best = res
-    logg = best.x.copy()
-    # boundary candidates: each component exactly zero (re-optimising the others)
-    for i in range(len(names)):
-        if len(names) == 1:
-            val = f(np.array([_LOG_G_MIN]))
-            if val <= best.fun + 1e-10:
-                logg = np.array([_LOG_G_MIN])
-                best = optimize.OptimizeResult(x=logg, fun=val, success=True)
-            continue
-        others = [j for j in range(len(names)) if j != i]
-
-        def fi(z, i=i, others=others):
-            lg = np.empty(len(names))
-            lg[i] = _LOG_G_MIN
-            lg[others] = z
-            return f(lg)
-
-        r2 = optimize.minimize(fi, logg[others], method="L-BFGS-B", bounds=[bounds[j] for j in others],
-                               options={"ftol": 1e-15, "gtol": 1e-10})
-        if r2.fun < best.fun - 1e-10:
-            logg = np.empty(len(names))
-            logg[i] = _LOG_G_MIN
-            logg[others] = r2.x
-            best = optimize.OptimizeResult(x=logg, fun=r2.fun, success=r2.success)
+    best, logg = optimise(lambda lg: _profile(y, Xr, ZZ, lg)[0], len(names))
     nll, s2e = _profile(y, Xr, ZZ, logg)
     if not np.isfinite(nll):
         raise EstimationError("REML: likelihood could not be evaluated (singular model).")

@@ -45,6 +45,7 @@ def init() -> None:
 
 
 def reset_data() -> None:
+    st.session_state.pop("_memo", None)
     for k in ("raw", "result", "result_key"):
         st.session_state[k] = None
     st.session_state.invalid_to_missing = []
@@ -106,16 +107,36 @@ def role_columns() -> tuple[str, ...]:
     return tuple(c for c in cols if c)
 
 
-def typed():
+def memo(name: str, key, compute):
+    """Last value of a derived table for this session. Streamlit re-runs the whole page on every
+    click; without this a large file would be parsed, checked and hashed again each time. Only the
+    latest value per name is kept, so memory does not build up. Values must not be modified."""
+    store = st.session_state.setdefault("_memo", {})
+    if name not in store or store[name][0] != key:
+        store[name] = (key, compute())
+    return store[name][1]
+
+
+def _typed_key() -> tuple:
     raw: RawTable = st.session_state.raw
-    return infer_types(raw, tuple(st.session_state.missing_codes), text_columns=role_columns())
+    return (raw.sha256, raw.sheet, raw.filename, tuple(st.session_state.missing_codes), role_columns())
+
+
+def data_key() -> tuple:
+    """Identifies the analysis dataset: the file, the missing-value codes, column roles and conversions."""
+    return _typed_key() + (tuple(st.session_state.invalid_to_missing),)
+
+
+def typed():
+    return memo("typed", _typed_key(), lambda: infer_types(
+        st.session_state.raw, tuple(st.session_state.missing_codes), text_columns=role_columns()))
 
 
 def analysis_data() -> pd.DataFrame:
     """Typed data + explicitly requested conversions (logged)."""
     t = typed()
     conv = [c for c in st.session_state.invalid_to_missing if c in t.data.columns]
-    return numeric_with_invalid_as_missing(t, conv) if conv else t.data
+    return memo("data", data_key(), lambda: numeric_with_invalid_as_missing(t, conv)) if conv else t.data
 
 
 def numeric_columns(df: pd.DataFrame) -> list[str]:
@@ -144,7 +165,8 @@ def current_spec():
         if mode == "column":
             return svc.build_spec("augmented", **common, entry_type=r.get("entry_type"),
                                   check_value=r.get("check_value", "check"))
-        checks = svc.detect_checks(analysis_data()[r["entity"]]) if mode == "auto" else r.get("checks", [])
+        checks = memo("checks", (data_key(), r["entity"]),
+                      lambda: svc.detect_checks(analysis_data()[r["entity"]])) if mode == "auto" else r.get("checks", [])
         return svc.build_spec("augmented", **common, checks=[str(c) for c in checks])
     except (ValueError, BreederLabError):
         return None
@@ -153,10 +175,15 @@ def current_spec():
 def current_key(df: pd.DataFrame, spec) -> str:
     from breederlab.core.provenance import dataframe_hash
 
-    return f"{st.session_state.design}|{dataframe_hash(df)}|{svc.spec_key(spec)}"
+    # `df` is always analysis_data(), which data_key() identifies
+    digest = memo("hash", data_key(), lambda: dataframe_hash(df))
+    return f"{st.session_state.design}|{digest}|{svc.spec_key(spec)}"
 
 
-@st.cache_data(show_spinner=False, max_entries=20)
+CACHE = dict(show_spinner=False, max_entries=6, ttl=3600)  # shared by all visitors: keep it small
+
+
+@st.cache_data(**CACHE)
 def cached_run(df: pd.DataFrame, design: str, spec_json: str):
     import json
 
@@ -165,6 +192,12 @@ def cached_run(df: pd.DataFrame, design: str, spec_json: str):
 
 
 def validation(df: pd.DataFrame):
+    r = st.session_state.roles
+    return memo("validation", (data_key(), st.session_state.design, r.get("entity"), r.get("block"),
+                               r.get("replication"), tuple(r.get("traits", []))), lambda: _validate(df))
+
+
+def _validate(df: pd.DataFrame):
     r = st.session_state.roles
     t = typed()
     # in a CRD the optional replication number identifies the unit within a genotype
@@ -199,7 +232,7 @@ def source_info() -> dict:
 
 
 # ------------------------------------------------------------ multi-trait (cached)
-@st.cache_data(show_spinner=False, max_entries=20)
+@st.cache_data(**CACHE)
 def cached_association(key: str, traits: tuple, _df: pd.DataFrame, design: str, spec_json: str, _result):
     import json
 
@@ -207,7 +240,7 @@ def cached_association(key: str, traits: tuple, _df: pd.DataFrame, design: str, 
     return svc.association(_df, design, spec, _result, list(traits))
 
 
-@st.cache_data(show_spinner=False, max_entries=20)
+@st.cache_data(**CACHE)
 def cached_multivariate(key: str, traits: tuple, scale: bool, ward_k: int, ward_distance: str, _cov, _result):
     return svc.multivariate(_cov, _result, list(traits), scale=scale, ward_k=ward_k, ward_distance=ward_distance)
 
@@ -228,7 +261,7 @@ def current_spec_json() -> str:
     return json.dumps(current_spec().model_dump(), default=str)
 
 
-@st.cache_data(show_spinner=False, max_entries=8)
+@st.cache_data(**CACHE)
 def cached_report_extras(key: str, traits: tuple, k: float, vc_method, path_dep, path_preds: tuple, path_matrix: str,
                          ward_k: int, ward_dist: str, scale: bool, *, _df, design: str, spec_json: str, _result):
     import json

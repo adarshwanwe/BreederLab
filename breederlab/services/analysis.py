@@ -324,6 +324,9 @@ def correlation_table(corr, which: str) -> pd.DataFrame:
     return out.reset_index().rename(columns={"index": "Trait"})
 
 
+MAX_D2_MATRIX = 1000  # genotypes; the matrix has n² cells and is only for download
+
+
 def multivariate(cov, result: DesignResult, traits: list[str], scale: bool = True, ward_k: int = 4,
                  ward_distance: str = "standardised Euclidean"):
     means = adjusted_means_matrix(result, traits).dropna()
@@ -331,21 +334,20 @@ def multivariate(cov, result: DesignResult, traits: list[str], scale: bool = Tru
     d2_flags = _dv.check_error_matrix(cov.ME, cov.df_e, len(traits))
     out["flags"] += d2_flags
     if not d2_flags:
-        D2 = _dv.mahalanobis_d2(means, cov.ME)
-        toc = _dv.tocher(D2)
-        out.update(D2=D2, tocher=_dv.summarise("Tocher", toc, D2, means, "D²"), tocher_theta=toc.attrs["theta"],
+        rao = _dv.rao_transform(means, cov.ME)  # D² = squared distance between its rows
+        toc = _dv.tocher_points(rao)
+        if len(means) <= MAX_D2_MATRIX:
+            out["D2"] = _dv.mahalanobis_d2(means, cov.ME)
+        out.update(tocher=_dv.summarise_points("Tocher", toc, rao, means, "D²"), tocher_theta=toc.attrs["theta"],
                    contribution=_dv.trait_contribution(means, cov.ME))
-    if ward_distance == "D²" and "D2" in out:
-        lab, link = _dv.ward_on_d2(out["D2"], ward_k)
-        Dw = out["D2"]
-        dist = "D²"
+    if ward_distance == "D²" and not d2_flags:
+        lab, link = _dv.ward(rao, ward_k, standardise=False)
+        points, dist = rao, "D²"
     else:
         lab, link = _dv.ward(means, ward_k)
-        Z = (means - means.mean()) / means.std(ddof=1)
-        Dw = pd.DataFrame(((Z.to_numpy()[:, None, :] - Z.to_numpy()[None, :, :]) ** 2).sum(-1),
-                          index=means.index, columns=means.index)
+        points = (means - means.mean()) / means.std(ddof=1)
         dist = "squared Euclidean (standardised means)"
-    out["ward"] = _dv.summarise("Ward", lab, Dw, means, dist, link)
+    out["ward"] = _dv.summarise_points("Ward", lab, points, means, dist, link)
     return out
 
 

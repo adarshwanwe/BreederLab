@@ -265,20 +265,32 @@ def _extras_story(ctx: ReportContext, start: int) -> list:
             if key not in mv:
                 continue
             cr = mv[key]
-            memb = cr.membership.groupby(cr.membership).apply(lambda s: ", ".join(map(str, s.index)))
+            memb = cr.membership.groupby(cr.membership).apply(_names)
             st.append(KeepTogether([P(title + (f" (θ = {mv['tocher_theta']:.3f})" if key == "tocher" else
                                               f" (distance: {cr.distance})"), "h2"),
                                     _table(pd.DataFrame({"Cluster": [f"Cluster {c_}" for c_ in memb.index],
-                                                         "Size": cr.sizes.to_numpy(), "Genotypes": memb.to_numpy()}),
-                                           col_widths=[22 * mm, 14 * mm, WIDTH - 36 * mm])]))
-            st.append(P("Average intra- (diagonal) and inter-cluster distances", "small"))
-            st.append(_table(_mat_df(cr.intra_inter, "")))
+                                                         "Size": cr.sizes.to_numpy(), "Genotypes": memb.to_numpy()})
+                                           .head(MAX_CLUSTERS), col_widths=[22 * mm, 14 * mm, WIDTH - 36 * mm])]))
+            if len(memb) > MAX_CLUSTERS:
+                st.append(P(f"First {MAX_CLUSTERS} of {len(memb)} clusters; all memberships and distances are in the "
+                            "Excel workbook.", "small"))
+            else:
+                st.append(P("Average intra- (diagonal) and inter-cluster distances", "small"))
+                st.append(_table(_mat_df(cr.intra_inter, "")))
         if "contribution" in mv:
             st.append(KeepTogether([P("Contribution of traits to divergence (Singh 1981)", "h2"),
                                     _table(mv["contribution"])]))
     if ex.get("notes"):
         st += [P("Not computed", "h2")] + _bullets(ex["notes"])
     return st
+
+
+MAX_NAMES, MAX_CLUSTERS = 200, 25  # per cluster, and per table: a table row cannot be taller than a page
+
+
+def _names(s: pd.Series) -> str:
+    text = ", ".join(map(str, s.index[:MAX_NAMES]))
+    return text + (f" … and {len(s) - MAX_NAMES} more (full list in the Excel workbook)" if len(s) > MAX_NAMES else "")
 
 
 def _on_page(canvas, doc, ctx: ReportContext):

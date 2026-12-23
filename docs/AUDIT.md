@@ -45,10 +45,10 @@ which is re-run into a temporary directory during the test suite.
 
 ## Residual risks (not fixed; documented)
 
-* **Memory for very large trials:** pairwise SEs use a v×v matrix. About 5000 entries needs
-  roughly 200 MB per trait.
+* **Memory for very large trials:** resolved in v0.7.0 (no v×v matrix is formed). Trials with more than about
+  12,000 plots or 600 blocks still need a minute or more, and the app says so before the run.
 * **Malicious workbooks:** `.xlsx` zip bombs are not size-guarded beyond Streamlit's
-  200 MB upload cap. This is acceptable for a locally run, single-user tool, but not for a
+  50 MB upload cap. This is acceptable for a locally run, single-user tool, but not for a
   public deployment.
 * **`pd.util.hash_pandas_object`** (analysed-data hash) is not guaranteed stable across pandas
   versions. The file SHA-256 (raw bytes) is the version-independent identifier and is

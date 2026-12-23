@@ -1,4 +1,4 @@
-# BreederLab (v0.6.0)
+# BreederLab (v0.7.0)
 
 [![Open the app](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://breederlab-adarsh.streamlit.app/)
 
@@ -33,6 +33,10 @@ GAM); genotypic, phenotypic and environmental correlations; path analysis;
 PCA; Mahalanobis D² with Tocher and Ward clustering; interactive plots;
 Excel and PDF reports covering all of the above; a publication figure catalogue
 (18 journal-quality figure styles exported as PNG/TIFF/PDF/SVG/EPS).
+
+**Large trials:** tested in the app with 10,000 augmented entries × 10 traits, 2,000 alpha-lattice
+genotypes × 3 replications, 2,000 CRD genotypes and 40 traits at once. The analysis takes seconds, and pages
+then respond in under a second. Results are exact, not approximated.
 
 **Scope limits:** single location, single season. Multi-environment (G×E,
 stability) analysis is not implemented.
@@ -175,6 +179,6 @@ GitHub's "Cite this repository" button gives the reference from
 [CITATION.cff](CITATION.cff):
 
 > Wanwe, A. (2026). *BreederLab: a statistical analysis platform for plant breeding
-> field trials* (Version 0.6.0) [Computer software].
+> field trials* (Version 0.7.0) [Computer software].
 > https://github.com/adarshwanwe/BreederLab
 

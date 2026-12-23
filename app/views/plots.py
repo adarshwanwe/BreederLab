@@ -28,14 +28,15 @@ t1, t2, t3, t4 = st.tabs(["Ranking", "Distribution", "Residuals", "Variance comp
 with t1:
     n_all = int(tr.means.iloc[:, 0].size)
     c1, c2 = st.columns([3, 1])
-    top = c1.slider("Show top entries", 5, n_all, min(n_all, 40), key="rank_top") if n_all > 5 else n_all
+    top = c1.slider("Show top entries", 5, min(n_all, 200), min(n_all, 40), key="rank_top") if n_all > 5 else n_all
     asc = c2.toggle("Lowest first", key="rank_asc",
                     help="For traits where lower is better (e.g. days to flowering).")
     st.plotly_chart(plots.ranking_figure(tr, design, top_n=top if top < n_all else None, ascending=asc),
                     config=cfg, width="stretch")
     st.caption("Bars show ± 1 SE of each adjusted mean, not a significance test. Use the CD on the "
                "Results page for pairwise comparisons."
-               + (" Checks are always shown." if design == "augmented" else ""))
+               + (" Checks are always shown." if design == "augmented" else "")
+               + (f" Up to 200 of the {n_all:,} entries can be drawn; the Results page lists all." if n_all > 200 else ""))
 with t2:
     st.plotly_chart(plots.distribution_figure(data, trait), config=cfg, width="stretch")
     if design == "crd":

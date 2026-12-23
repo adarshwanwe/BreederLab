@@ -37,7 +37,7 @@ import pandas as pd
 from breederlab.core.exceptions import EstimationError
 from breederlab.core.flags import Flag, Severity
 from breederlab.experimental_designs import base
-from breederlab.statistical_analysis.linear import SequentialDecomposition, indicator_matrix
+from breederlab.statistical_analysis.absorption import entry_block_model
 
 
 @dataclass(frozen=True)
@@ -56,26 +56,20 @@ class CovarianceAnalysis:
     flags: tuple
 
 
-def _design_terms(design: str, d: pd.DataFrame, spec):
+def _entry_block(design: str, d: pd.DataFrame, spec):
+    """(model, basis): genotypes after blocks. Incomplete blocks contain the replications."""
+    gc, glev = base.encode(d[spec.genotype])
     if design == "crd":
-        gc, _ = base.encode(d[spec.genotype])
-        G = indicator_matrix(gc, gc.max() + 1)
-        return [("Genotype", G)], "Genotype", G, "CRD: between and within genotypes"
+        return entry_block_model(gc, len(glev), np.zeros(len(gc), int), 1), "CRD: between and within genotypes"
     if design == "rcbd":
-        gc, _ = base.encode(d[spec.genotype])
-        bc, _ = base.encode(d[spec.block])
-        G = indicator_matrix(gc, gc.max() + 1)
-        return [("Block", indicator_matrix(bc, bc.max() + 1)), ("Genotype", G)], "Genotype", G, \
-            "RCBD: genotypes after blocks"
-    if design == "alpha":
-        rc, _ = base.encode(d[spec.replication])
+        key, basis = d[spec.block], "RCBD: genotypes after blocks"
+    elif design == "alpha":
         key = d[spec.replication].astype(str) + "::" + d[spec.block].astype(str)
-        kc, _ = base.encode(key)
-        gc, _ = base.encode(d[spec.genotype])
-        G = indicator_matrix(gc, gc.max() + 1)
-        return [("Rep", indicator_matrix(rc, rc.max() + 1)), ("Block", indicator_matrix(kc, kc.max() + 1)),
-                ("Genotype", G)], "Genotype", G, "alpha lattice: genotypes after replications and blocks (intra-block)"
-    raise ValueError(design)
+        basis = "alpha lattice: genotypes after replications and blocks (intra-block)"
+    else:
+        raise ValueError(design)
+    bc, blev = base.encode(key)
+    return entry_block_model(gc, len(glev), bc, len(blev)), basis
 
 
 def _augmented_matrices(d: pd.DataFrame, spec, Y: np.ndarray):
@@ -119,18 +113,13 @@ def analyse(data: pd.DataFrame, design: str, spec, traits: list[str]) -> Covaria
     if design == "augmented":
         df_g, df_e, MG, ME, k, basis = _augmented_matrices(d, spec, Y)
     else:
-        terms, gterm, Z, basis = _design_terms(design, d, spec)
-        dec = SequentialDecomposition.build(terms)
-        Q = dec.bases[dec.names.index(gterm)]
-        df_g, df_e = Q.shape[1], dec.residual_df
+        model, basis = _entry_block(design, d, spec)
+        df_g, df_e = model.df_entry_adjusted, model.residual_df
         if df_e < 1 or df_g < 1:
             raise EstimationError("Not enough degrees of freedom for covariance analysis.")
-        QY = Q.T @ Y
-        MG = QY.T @ QY / df_g
-        Qall = np.hstack([np.ones((len(Y), 1)) / np.sqrt(len(Y))] + dec.bases)
-        Res = Y - Qall @ (Qall.T @ Y)
-        ME = Res.T @ Res / df_e
-        k = dec.ems_coefficient(gterm, Z)
+        Yc = Y - Y.mean(axis=0)
+        GY, EY = model.entry_adjusted(Yc), model.residuals(Yc)
+        MG, ME, k = GY.T @ GY / df_g, EY.T @ EY / df_e, model.k_entry_adjusted()
     Sg = (MG - ME) / k
     Sp = Sg + ME
     if df_e < len(traits):

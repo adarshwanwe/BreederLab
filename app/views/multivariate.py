@@ -32,6 +32,25 @@ except (BreederLabError, ValueError) as exc:
     st.stop()
 ui.flags(list(mv["flags"]) + list(mv["pca"].flags), "No issues.")
 p = mv["pca"]
+
+
+def _members(cr) -> pd.Series:
+    """Names in each cluster, shortened for very large clusters."""
+    def names(s):
+        return ", ".join(map(str, s.index[:300])) + (f" … and {len(s) - 300:,} more" if len(s) > 300 else "")
+    return cr.membership.groupby(cr.membership).apply(names)
+
+
+def _membership_csv(cr) -> bytes:
+    return svc.safe_csv(pd.DataFrame({"genotype": cr.membership.index.astype(str),
+                                      "cluster": cr.membership.to_numpy()})).encode()
+
+
+def _largest_only(cr) -> None:
+    if len(cr.intra_inter) < len(cr.sizes):
+        st.caption(f"The {len(cr.intra_inter)} largest of {len(cr.sizes):,} clusters.")
+
+
 cfg = {"displaylogo": False}
 t1, t2, t3 = st.tabs(["PCA", "D² and Tocher", "Ward clustering"])
 with t1:
@@ -56,10 +75,11 @@ with t2:
         tc = mv["tocher"]
         st.markdown(f"**Tocher's method**: {len(tc.sizes)} clusters (θ = {mv['tocher_theta']:.3f}, the largest "
                     "nearest-neighbour D²)")
-        memb = tc.membership.groupby(tc.membership).apply(lambda s: ", ".join(map(str, s.index)))
+        memb = _members(tc)
         ui.table(pd.DataFrame({"Cluster": [f"Cluster {c}" for c in memb.index], "Size": tc.sizes.to_numpy(),
                                    "Genotypes": memb.to_numpy()}))
         st.markdown("**Average intra-cluster (diagonal) and inter-cluster D²**")
+        _largest_only(tc)
         ui.table(tc.intra_inter.reset_index().rename(columns={"index": ""}))
         st.markdown("**Cluster means**")
         ui.table(tc.cluster_means.reset_index().rename(columns={"index": "Cluster"}))
@@ -68,16 +88,25 @@ with t2:
         st.caption("D² = (x̄ᵢ − x̄ⱼ)′ W⁻¹ (x̄ᵢ − x̄ⱼ), W = error variance–covariance matrix (Mahalanobis 1936; Rao "
                    "1952). The contribution ranking uses Rao's transformed (uncorrelated) variables, which depend "
                    "on trait order.")
-        st.download_button("Download D² matrix (CSV)", svc.safe_csv(mv["D2"].reset_index()).encode(), "D2_matrix.csv")
+        c1, c2 = st.columns(2)
+        c1.download_button("Download cluster membership (CSV)", _membership_csv(tc), "tocher_clusters.csv")
+        if "D2" in mv:
+            c2.download_button("Download D² matrix (CSV)", state.memo(
+                "d2csv", (st.session_state.result_key, tuple(traits)),
+                lambda: svc.safe_csv(mv["D2"].reset_index()).encode()), "D2_matrix.csv")
+        else:
+            c2.caption(f"The D² matrix is offered for up to {svc.MAX_D2_MATRIX:,} genotypes; this trial has "
+                       f"{len(mv['means']):,}. Clusters and distances above use all of them.")
 with t3:
     w = mv["ward"]
     st.plotly_chart(plots.dendrogram_figure(w.linkage_matrix, list(w.membership.index), ward_k,
                                             f"Ward's dendrogram ({w.distance})"), width="stretch", config=cfg)
-    memb = w.membership.groupby(w.membership).apply(lambda s: ", ".join(map(str, s.index)))
+    memb = _members(w)
     ui.table(pd.DataFrame({"Cluster": [f"Cluster {c}" for c in memb.index], "Size": w.sizes.to_numpy(),
                                "Genotypes": memb.to_numpy()}))
     st.markdown(f"**Average intra- (diagonal) and inter-cluster distances** ({w.distance})")
     ui.table(w.intra_inter.reset_index().rename(columns={"index": ""}))
+    st.download_button("Download Ward cluster membership (CSV)", _membership_csv(w), "ward_clusters.csv")
     st.markdown("**Cluster means**")
     ui.table(w.cluster_means.reset_index().rename(columns={"index": "Cluster"}))
     st.caption("Ward (1963) minimum-variance method, equivalent to R hclust(method = 'ward.D2').")

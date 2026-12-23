@@ -95,6 +95,7 @@ Henderson (1953); Searle (1971) ch. 7.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -111,7 +112,7 @@ from breederlab.core.results import (
     VarianceComponents,
 )
 from breederlab.experimental_designs import base
-from breederlab.statistical_analysis.absorption import EntryBlockModel
+from breederlab.statistical_analysis.absorption import EntryBlockModel, entry_block_model
 from breederlab.statistical_analysis.diagnostics import tukey_nonadditivity_absorbed
 from breederlab.statistical_analysis.linear import SequentialDecomposition, indicator_matrix
 
@@ -333,7 +334,7 @@ class AugmentedPartition:
         Ccon = _contrasts(ec, is_chk, c)
         TvC = (~is_chk).astype(float)[:, None]
         B = indicator_matrix(bc, b)
-        return cls(EntryBlockModel(ec, c + t, bc, b),
+        return cls(entry_block_model(ec, c + t, bc, b),
                    SequentialDecomposition.build([("Block", B), ("Check", Ccon), ("TvC", TvC)]),
                    SequentialDecomposition.build([("TvC", TvC), ("Check", Ccon)]), is_chk, c)
 
@@ -367,6 +368,13 @@ class AugmentedPartition:
         Q = np.hstack([np.ones((dec.n, 1)) / np.sqrt(dec.n)] + dec.bases)[tst]
         inside = sum(float(np.sum(np.bincount(codes, q, minlength=nt) ** 2)) for q in Q.T)
         return (float(tst.sum()) - inside) / df
+
+
+@lru_cache(maxsize=2)
+def _partition(ec: bytes, bc: bytes, is_chk: bytes, c: int, t: int, b: int) -> AugmentedPartition:
+    """Traits recorded on the same plots share one partition."""
+    return AugmentedPartition.build(np.frombuffer(ec, np.int64), np.frombuffer(bc, np.int64),
+                                    np.frombuffer(is_chk, bool), c, t, b)
 
 
 def _sed_table(r, A, sigma2, est, is_check, blk, has_blocks, err_df, alpha) -> pd.DataFrame:
@@ -423,7 +431,7 @@ def _analyse_trait(df: pd.DataFrame, spec: AugmentedRCBDSpec, trait: str,
     if c < 1 or t < 1:
         raise EstimationError(f"[{trait}] After removing missing values: {c} checks, {t} tests.")
 
-    part = AugmentedPartition.build(ec, bc, is_chk, c, t, b)
+    part = _partition(ec.astype(np.int64).tobytes(), bc.astype(np.int64).tobytes(), is_chk.tobytes(), c, t, b)
     model, d1, d2 = part.model, part.before, part.ignoring
     err_df = model.residual_df
     if err_df <= 0:

@@ -68,11 +68,16 @@ with c1:
     st.markdown("- Trait summary and all warnings\n- One sheet per trait: ANOVA tables, SE(d)/CD, "
                 "variance components, diagnostics\n- Sortable, filterable means for each trait\n"
                 "- Methods, settings, provenance, change log, analysed data")
-    with st.spinner("Building workbook…"):
-        xls = _excel(report_key, ctx.project, ctx)
-    st.download_button("Download Excel (.xlsx)", xls, f"{stem}.xlsx",
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       type="primary", width="stretch")
+    cells = ctx.data.size + sum(tr.means.size for tr in res.traits.values())
+    large = cells > 100_000  # building takes several seconds: only when asked for
+    if large and st.button("Build Excel", width="stretch"):
+        ss.xlsx_ready = report_key
+    if not large or ss.get("xlsx_ready") == report_key:
+        with st.spinner("Building workbook…"):
+            xls = _excel(report_key, ctx.project, ctx)
+        st.download_button("Download Excel (.xlsx)", xls, f"{stem}.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           type="primary", width="stretch")
 with c2:
     st.subheader("PDF report")
     st.markdown("- Data identity (file and data hashes)\n- Methods: model, fixed and random effects, formulas, "

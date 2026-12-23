@@ -161,7 +161,7 @@ n_ent = d[entity].nunique()
 n_blk = d[new["block"]].nunique() if new.get("block") else 0
 if design == "augmented":
     try:
-        lay = svc.layout_summary(d, spec)
+        lay = state.memo("layout", (state.data_key(), svc.spec_key(spec)), lambda: svc.layout_summary(d, spec))
     except BreederLabError as exc:
         st.error(str(exc))
         st.stop()
@@ -212,6 +212,12 @@ ui.flags(vflags, "Data checks passed for the selected columns.")
 if len(rep.duplicate_cells):
     ui.table(rep.duplicate_cells)
 blocking = rep.blocking
+
+n_blocks = (d[new["replication"]].astype(str) + "::" + d[new["block"]].astype(str)).nunique() if design == "alpha" else n_blk
+if len(d) > 12_000 or n_blocks > 600:
+    st.info(f"Large trial: {len(d):,} plots" + (f" in {n_blocks:,} blocks" if n_blocks > 1 else "") + ". The analysis "
+            "may take a minute or more. Online, memory is shared by all users, so the Windows app is the safer "
+            "choice for trials of this size.", icon=":material/hourglass_top:")
 
 run = st.button("Run analysis", type="primary", disabled=bool(blocking),
                 help="Resolve blocking issues first." if blocking else None)

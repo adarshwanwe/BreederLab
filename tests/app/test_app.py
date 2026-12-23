@@ -257,3 +257,34 @@ def test_checks_written_in_different_ways_are_all_offered():
     at = _with_table(df)
     assert at.session_state["roles"]["check_value"] == ["Check", "Control", "check"]
     assert {m.label: m.value for m in at.metric}["Checks"] == "3"
+
+
+def test_large_file_is_processed_once_not_on_every_click(monkeypatch):
+    """Streamlit re-runs the page on each click; the file must not be parsed and checked again."""
+    import state
+    from breederlab.data_processing.io import read_table
+    from breederlab.simulation.synthetic import simulate_augmented
+
+    calls = {"types": 0, "checks": 0}
+    real_types, real_checks = state.infer_types, state.validate_dataset
+    monkeypatch.setattr(state, "infer_types", lambda *a, **k: calls.update(types=calls["types"] + 1) or real_types(*a, **k))
+    monkeypatch.setattr(state, "validate_dataset",
+                        lambda *a, **k: calls.update(checks=calls["checks"] + 1) or real_checks(*a, **k))
+    df, _ = simulate_augmented(4, 6000, 60, seed=1)
+    df["b"] = df["yield"] * 2 + 1
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    at.session_state["raw"] = read_table(df.to_csv(index=False).encode(), "big.csv")
+    at.session_state["design"] = "augmented"
+    at.session_state["roles"] = dict(entity="entry", block="block", block_chosen=True, entry_type="type",
+                                     check_value=["check"], check_mode="column", traits=["yield"], alpha=0.05)
+    at.switch_page("views/design.py").run()
+    before = dict(calls)
+    at.run()
+    at.run()
+    assert not at.exception and calls == before
+    next(b for b in at.button if b.label == "Run analysis").click().run()
+    assert not at.exception and "Analysis complete" in at.success[-1].value
+    at.switch_page("views/plots.py").run()
+    assert not at.exception and at.slider(key="rank_top").max == 200
+    at.switch_page("views/reports.py").run()
+    assert not at.exception

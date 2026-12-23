@@ -41,6 +41,16 @@ def _layout(fig: go.Figure, title: str, height: int = 420, **kw) -> go.Figure:
     return fig
 
 
+# Above these sizes figures switch to a form that stays readable and quick to draw.
+MANY_POINTS = 2000  # individual points are drawn by the graphics card (WebGL), or only outliers in box plots
+MAX_LEAVES = 150  # branches at the foot of a dendrogram; more genotypes are shown as grouped branches
+MAX_BOXES = 80  # box plots side by side
+
+
+def _points(n: int):
+    return go.Scattergl if n > MANY_POINTS else go.Scatter
+
+
 def ranking_figure(tr: TraitResult, design: str, top_n: int | None = None,
                    ascending: bool = False) -> go.Figure:
     """Adjusted (LS) means with ±1 SE bars, sorted; checks highlighted."""
@@ -106,8 +116,17 @@ def by_block_figure(data: pd.DataFrame, trait: str, block: str, is_check: pd.Ser
     fig = go.Figure()
     d = data.dropna(subset=[trait])
     order = sorted(d[block].astype(str).unique())
+    if len(order) > MAX_BOXES:  # the median of each group, in place of hundreds of boxes
+        med = d.groupby(d[block].astype(str))[trait].median().sort_values()
+        fig.add_trace(go.Scattergl(x=np.arange(1, len(med) + 1), y=med, mode="markers", showlegend=False,
+                                   marker=dict(color=BLUE, size=5), text=med.index,
+                                   hovertemplate=f"{what} %{{text}}<br>median %{{y:.3f}}<extra></extra>"))
+        _layout(fig, f"{trait}: median of each {what}, sorted ({len(med)} in all)", height=380)
+        fig.update_xaxes(title_text=f"{what}s, lowest to highest median")
+        fig.update_yaxes(title_text=trait)
+        return fig
     fig.add_trace(go.Box(x=d[block].astype(str), y=d[trait], name="plots", marker_color=BLUE,
-                         boxpoints="all", jitter=0.35, pointpos=0, line=dict(width=1.5),
+                         boxpoints="all" if len(d) <= MANY_POINTS else "outliers", jitter=0.35, pointpos=0, line=dict(width=1.5),
                          fillcolor="rgba(37,125,224,0.10)", showlegend=False,
                          hovertemplate=f"{what.capitalize()} %{{x}}<br>%{{y}}<extra></extra>"))
     if is_check is not None:
@@ -148,7 +167,8 @@ def residual_figures(tr: TraitResult) -> go.Figure:
     fig = make_subplots(rows=1, cols=2, subplot_titles=("Studentized residuals vs fitted",
                                                         "Normal Q-Q (studentized residuals)"),
                         horizontal_spacing=0.1)
-    fig.add_trace(go.Scatter(x=r["fitted"], y=r["studentized"], mode="markers", showlegend=False,
+    Dots = _points(len(r))
+    fig.add_trace(Dots(x=r["fitted"], y=r["studentized"], mode="markers", showlegend=False,
                              marker=dict(color=BLUE, size=8, line=dict(color="white", width=1)),
                              customdata=np.stack([where, r["row"]], 1),
                              hovertemplate="%{customdata[0]} (row %{customdata[1]})"
@@ -158,7 +178,7 @@ def residual_figures(tr: TraitResult) -> go.Figure:
                                       width=1), row=1, col=1)
     srt = r.sort_values("studentized")
     q = blom_quantiles(len(srt))
-    fig.add_trace(go.Scatter(x=q, y=srt["studentized"], mode="markers", showlegend=False,
+    fig.add_trace(Dots(x=q, y=srt["studentized"], mode="markers", showlegend=False,
                              marker=dict(color=BLUE, size=8, line=dict(color="white", width=1)),
                              customdata=np.stack([srt[label].astype(str), srt["row"]], 1),
                              hovertemplate="%{customdata[0]} (row %{customdata[1]})<br>theoretical %{x:.2f}"
@@ -179,14 +199,17 @@ def residual_figures(tr: TraitResult) -> go.Figure:
 def variance_components_figure(result: DesignResult) -> go.Figure:
     """sigma2_g and sigma2_e per trait; separate panels because trait scales differ."""
     traits = [t for t, tr in result.traits.items() if tr.variance_components]
-    fig = make_subplots(rows=1, cols=max(1, len(traits)), subplot_titles=traits, horizontal_spacing=0.06)
+    ncol = min(6, max(1, len(traits)))
+    nrow = max(1, -(-len(traits) // ncol))
+    fig = make_subplots(rows=nrow, cols=ncol, subplot_titles=traits, horizontal_spacing=0.06,
+                        vertical_spacing=0.3 / nrow if nrow > 1 else 0)
     for i, t in enumerate(traits, start=1):
         vc = result[t].variance_components[0]
         fig.add_trace(go.Bar(x=["σ²g", "σ²e"], y=[vc.sigma2_g, vc.sigma2_e],
                              marker_color=[BLUE, "#9c9c9c"], marker_line=dict(color="white", width=2),
                              showlegend=False, hovertemplate=f"{t}<br>%{{x}} = %{{y:.4g}}<extra></extra>"),
-                      1, i)
-    _layout(fig, "Variance components (default estimator, plot basis)", height=340)
+                      1 + (i - 1) // ncol, 1 + (i - 1) % ncol)
+    _layout(fig, "Variance components (default estimator, plot basis)", height=340 if nrow == 1 else 60 + 220 * nrow)
     fig.update_xaxes(showgrid=False)
     for a in fig.layout.annotations:
         a.font = dict(size=12, color=TEXT2)
@@ -283,9 +306,10 @@ def scree_figure(summary: pd.DataFrame) -> go.Figure:
 def biplot_figure(scores: pd.DataFrame, loadings: pd.DataFrame, pct: np.ndarray, a: int = 0, b: int = 1,
                   groups: pd.Series | None = None) -> go.Figure:
     pa, pb = scores.columns[a], scores.columns[b]
+    Dots = _points(len(scores))
     fig = go.Figure()
     if groups is None:
-        fig.add_trace(go.Scatter(x=scores[pa], y=scores[pb], mode="markers", name="Genotypes",
+        fig.add_trace(Dots(x=scores[pa], y=scores[pb], mode="markers", name="Genotypes",
                                  marker=dict(color=BLUE, size=8, line=dict(color="white", width=1)),
                                  text=scores.index.astype(str),
                                  hovertemplate="%{text}<br>" + pa + " %{x:.2f}<br>" + pb + " %{y:.2f}<extra></extra>"))
@@ -295,7 +319,7 @@ def biplot_figure(scores: pd.DataFrame, loadings: pd.DataFrame, pct: np.ndarray,
         named = order if len(order) <= len(CATEGORICAL) else order[:len(CATEGORICAL) - 1]
         for k, cl in enumerate(sorted(named)):
             idx = groups.index[groups == cl]
-            fig.add_trace(go.Scatter(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
+            fig.add_trace(Dots(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
                                      name=f"Cluster {cl}",
                                      marker=dict(color=CATEGORICAL[k], size=8, line=dict(color="white", width=1)),
                                      text=idx.astype(str),
@@ -303,7 +327,7 @@ def biplot_figure(scores: pd.DataFrame, loadings: pd.DataFrame, pct: np.ndarray,
         rest = [c for c in order if c not in named]
         if rest:  # a ninth hue is never generated: small clusters fold into "other"
             idx = groups.index[groups.isin(rest)]
-            fig.add_trace(go.Scatter(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
+            fig.add_trace(Dots(x=scores.loc[idx, pa], y=scores.loc[idx, pb], mode="markers",
                                      name=f"Other clusters ({len(rest)})",
                                      marker=dict(color="#9c9c9c", size=8, line=dict(color="white", width=1)),
                                      text=[f"{g} (cluster {groups[g]})" for g in idx],
@@ -325,14 +349,20 @@ def dendrogram_figure(link: np.ndarray, labels: list, k: int, title: str) -> go.
     from scipy.cluster.hierarchy import dendrogram
 
     cut = link[-(k - 1), 2] if k > 1 else link[-1, 2] * 1.01
-    dn = dendrogram(link, labels=[str(x) for x in labels], no_plot=True, color_threshold=cut)
+    grouped = len(labels) > MAX_LEAVES
+    # a grouped branch is labelled by scipy with the number of genotypes in it, e.g. "(12)"
+    dn = dendrogram(link, labels=[str(x) for x in labels], no_plot=True, color_threshold=cut,
+                    **(dict(truncate_mode="lastp", p=MAX_LEAVES) if grouped else {}))
     fig = go.Figure()
-    for xs, ys in zip(dn["icoord"], dn["dcoord"]):
-        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="#5b6675", width=1.2),
-                                 hoverinfo="skip", showlegend=False))
+    xs = [v for part in dn["icoord"] for v in (*part, None)]  # one trace: far quicker than one per merge
+    ys = [v for part in dn["dcoord"] for v in (*part, None)]
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="#5b6675", width=1.2),
+                             hoverinfo="skip", showlegend=False))
     fig.add_hline(y=cut, line=dict(color=ORANGE, dash="dot", width=1.5),
                   annotation_text=f"cut: {k} clusters", annotation_font=dict(size=11, color=TEXT2))
     ticks = [5 + 10 * i for i in range(len(dn["ivl"]))]
+    if grouped:
+        title += f"; top {MAX_LEAVES} branches of {len(labels)} genotypes, (n) = genotypes in the branch"
     _layout(fig, title, height=460)
     fig.update_xaxes(tickvals=ticks, ticktext=dn["ivl"], tickangle=-90, showgrid=False,
                      tickfont=dict(size=8 if len(ticks) > 60 else 10))

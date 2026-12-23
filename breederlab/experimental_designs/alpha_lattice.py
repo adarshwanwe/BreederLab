@@ -73,9 +73,13 @@ from breederlab.core.flags import Flag, Severity
 from breederlab.core.provenance import Provenance, dataframe_hash
 from breederlab.core.results import AnovaRow, AnovaTable, DesignResult, TraitResult, VarianceComponents
 from breederlab.experimental_designs import base
-from breederlab.statistical_analysis.diagnostics import tukey_nonadditivity
-from breederlab.statistical_analysis.linear import LeastSquaresFit, SequentialDecomposition, indicator_matrix
-from breederlab.statistical_analysis.reml import fit_reml, mean_pairwise_diff_variance
+from breederlab.statistical_analysis.absorption import (
+    difference_se_summary,
+    entry_block_model,
+    mean_difference_variance,
+)
+from breederlab.statistical_analysis.diagnostics import tukey_nonadditivity_absorbed
+from breederlab.statistical_analysis.reml_blocks import IncompleteBlockREML
 
 MODEL = "y_ijk = mu + rho_j + beta_k(j) + g_i + e_ijk   (blocks k nested in replications j)"
 ASSUMPTIONS = (
@@ -140,20 +144,6 @@ def _validate_layout(df: pd.DataFrame, spec: AlphaLatticeSpec) -> list[Flag]:
     return flags
 
 
-def _ls_mean_rows(n_g: int, rep_codes, rb_codes, n_rep: int, n_rb: int, with_blocks: bool) -> np.ndarray:
-    """Estimable 'mean' functions: intercept + average replication (+ block) effect + g_i."""
-    rep_w = np.full(n_rep, 1.0 / n_rep)
-    parts = [np.ones((n_g, 1)), np.tile(rep_w, (n_g, 1))]
-    if with_blocks:
-        # blocks weighted equally within each replication, replications equally
-        rb_rep = pd.Series(rep_codes).groupby(rb_codes).first().reindex(range(n_rb)).to_numpy()
-        blocks_per_rep = np.bincount(rb_rep, minlength=n_rep)
-        w = (1.0 / n_rep) / blocks_per_rep[rb_rep]
-        parts.append(np.tile(w, (n_g, 1)))
-    parts.append(np.eye(n_g))
-    return np.hstack(parts)
-
-
 def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> TraitResult:
     d, flags = base.drop_missing_trait(df, trait)
     y = d[trait].to_numpy(float)
@@ -167,74 +157,75 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
     if lost:
         flags.append(Flag("GENOTYPE_NO_DATA", Severity.WARNING,
                           f"Genotype(s) with no observations for this trait (excluded): {lost}", trait))
-    R, Bk, G = indicator_matrix(rc, nr), indicator_matrix(bc, nb), indicator_matrix(gc, ng)
+    rep_of_block = np.zeros(nb, int)
+    rep_of_block[bc] = rc
 
-    d1 = SequentialDecomposition.build([("Rep", R), ("Block", Bk), ("Genotype", G)])
-    d2 = SequentialDecomposition.build([("Rep", R), ("Genotype", G), ("Block", Bk)])
-    d3 = SequentialDecomposition.build([("Rep", R), ("Genotype", G)])  # RCBD ignoring blocks
-    err_df = d1.residual_df
+    model = entry_block_model(gc, ng, bc, nb)  # blocks contain the replications
+    by_rep = entry_block_model(gc, ng, rc, nr)  # ignoring blocks, as in an RCBD
+    err_df, df_g = model.residual_df, model.df_entry_adjusted
     if err_df <= 0:
         raise EstimationError(f"[{trait}] No error degrees of freedom remain.")
-    if d1.dfs[2] != ng - 1:
+    if df_g != ng - 1:
         flags.append(Flag("NOT_CONNECTED", Severity.BLOCKING,
                           "Not all genotype contrasts are estimable after adjusting for blocks.", trait))
     flags += base.low_df_flag(err_df, trait)
     floor = base.rounding_floor(y)
-    ss_e, ss_tot = d1.residual_ss(y), d1.total_ss(y)
+    resid, yc = model.residuals(y), y - y.mean()
+    ss_e, ss_tot = float(resid @ resid), float(yc @ yc)
     degenerate = base.degenerate_variation_flags(ss_e, ss_tot, floor, trait)
     flags += degenerate
     clean = lambda v: np.where(np.asarray(v) <= floor, 0.0, v)  # noqa: E731
     ss_e, ss_tot = float(clean(ss_e)), float(clean(ss_tot))
     ms_e = ss_e / err_df
-    s1, s2 = clean(d1.ss(y)), clean(d2.ss(y))
+    in_rep, in_blk = by_rep.sweep_blocks(yc), model.sweep_blocks(yc)
+    res_rcbd = by_rep.residuals(yc)
+    ssq = lambda v: float(np.sum(v ** 2))  # noqa: E731
+    s1 = clean([ssq(yc - in_rep), ssq(in_rep - in_blk), ssq(model.entry_adjusted(yc))])
+    s2 = clean([ssq(yc - in_rep), ssq(in_rep - res_rcbd), ssq(res_rcbd - model.residuals(yc))])
+    df1 = (nr - 1, nb - nr, df_g)
+    df2 = (nr - 1, by_rep.df_entry_adjusted, model.rank - by_rep.rank)
     f = lambda name, dfx, ss: base.f_row(name, dfx, ss, ms_e, err_df)  # noqa: E731
     t1 = AnovaTable(
         "ANOVA I: intra-block analysis, genotypes adjusted for blocks",
-        (f("Replication", d1.dfs[0], s1[0]),
-         f("Block within replication (ignoring genotypes)", d1.dfs[1], s1[1]),
-         f("Genotype (adjusted for blocks)", d1.dfs[2], s1[2]),
+        (f("Replication", df1[0], s1[0]),
+         f("Block within replication (ignoring genotypes)", df1[1], s1[1]),
+         f("Genotype (adjusted for blocks)", df1[2], s1[2]),
          AnovaRow("Error (intra-block)", err_df, ss_e, ms_e), AnovaRow("Total", n - 1, ss_tot)),
         "sequential: Replication, Block(rep), Genotype")
     t2 = AnovaTable(
         "ANOVA II: blocks adjusted for genotypes",
-        (f("Replication", d2.dfs[0], s2[0]),
-         f("Genotype (ignoring blocks)", d2.dfs[1], s2[1]),
-         f("Block within replication (eliminating genotypes)", d2.dfs[2], s2[2]),
+        (f("Replication", df2[0], s2[0]),
+         f("Genotype (ignoring blocks)", df2[1], s2[1]),
+         f("Block within replication (eliminating genotypes)", df2[2], s2[2]),
          AnovaRow("Error (intra-block)", err_df, ss_e, ms_e), AnovaRow("Total", n - 1, ss_tot)),
         "sequential: Replication, Genotype, Block(rep)",
         "The block F-test in this table is the valid test of incomplete-block effects.")
-    ms_e_rcbd = d3.residual_ss(y) / d3.residual_df if d3.residual_df > 0 else float("nan")
+    ms_e_rcbd = ssq(res_rcbd) / by_rep.residual_df if by_rep.residual_df > 0 else float("nan")
 
     # ---- intra-block least squares (blocks fixed): LS means, residuals
-    Xi = np.hstack([np.ones((n, 1)), R, Bk, G])
-    fit_i = LeastSquaresFit.fit(Xi, y)
-    Li = _ls_mean_rows(ng, rc, bc, nr, nb, with_blocks=True)
-    est_i = fit_i.estimable(Li)
-    Vi = fit_i.variance(Li, ms_e if ms_e > 0 else np.nan)
-    m_intra = np.where(est_i, fit_i.estimate(Li).ravel(), np.nan)
-    se_intra = np.where(est_i, np.sqrt(np.clip(np.diag(Vi), 0, None)), np.nan)
-    vbar_intra = mean_pairwise_diff_variance(Vi[np.ix_(est_i, est_i)])
+    # mean of a genotype = average over blocks within each replication, replications weighted equally
+    w = (1.0 / nr) / np.bincount(rep_of_block, minlength=nr)[rep_of_block]
+    m_intra, Ai, est_i = model.ls_means(y, w)
+    s2 = ms_e if ms_e > 0 else np.nan
+    di, Ai = s2 / model.r, np.sqrt(s2) * Ai
+    m_intra = np.where(est_i, m_intra, np.nan)
+    se_intra = np.where(est_i, np.sqrt(di + np.sum(Ai ** 2, axis=1)), np.nan)
+    vbar_intra = mean_difference_variance(di[est_i], Ai[est_i])
 
     # ---- REML analyses
     reml = {}
     if not degenerate:
         try:
-            Xf = np.hstack([np.ones((n, 1)), R, G])
-            fit_f = fit_reml(y, Xf, {"block": Bk})
-            Lf = _ls_mean_rows(ng, rc, bc, nr, nb, with_blocks=False)
-            est_f = fit_f.estimable(Lf)
-            Vf = fit_f.variance(Lf)
-            reml["blue"] = np.where(est_f, fit_f.estimate(Lf).ravel(), np.nan)
-            reml["blue_se"] = np.where(est_f, np.sqrt(np.clip(np.diag(Vf), 0, None)), np.nan)
-            reml["vbar_blue"] = mean_pairwise_diff_variance(Vf[np.ix_(est_f, est_f)])
-            reml["Vf"] = Vf
+            solver = IncompleteBlockREML(model, rep_of_block, nr)
+            fit_f = solver.genotypes_fixed(y, reps_random=False)
+            reml["blue"] = np.where(fit_f.estimable, fit_f.mean, np.nan)
+            reml["blue_se"] = np.where(fit_f.estimable, np.sqrt(fit_f.d + np.sum(fit_f.A ** 2, axis=1)), np.nan)
+            reml["vbar_blue"] = fit_f.vbar
             reml["fixed"] = fit_f
-            Xr = np.hstack([np.ones((n, 1)), R])
-            fit_r = fit_reml(y, Xr, {"block": Bk, "genotype": G})
+            fit_r = solver.genotypes_random(y)
             reml["random"] = fit_r
-            u, pev = fit_r.blup("genotype")
-            reml["blup"] = u
-            reml["vbar_blup"] = mean_pairwise_diff_variance(pev)
+            reml["blup"] = fit_r.blup
+            reml["vbar_blup"] = fit_r.vbar_blup
             for fr, label in ((fit_f, "genotypes fixed"), (fit_r, "genotypes random")):
                 if not fr.converged:
                     flags.append(Flag("REML_NOT_CONVERGED", Severity.WARNING,
@@ -247,24 +238,12 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
                                       "means coincide up to the treatment of blocks.", trait))
             # AdarshAlphaLattice / agricolae::PBIB.test(method = "REML") model:
             #   lme(y ~ genotype, random = ~1 | replication/block)  (replications ALSO random)
-            Xp = np.hstack([np.ones((n, 1)), G])
-            fit_p = fit_reml(y, Xp, {"replication": R, "block": Bk})
-            Lp = np.hstack([np.ones((ng, 1)), np.eye(ng)])
-            est_p = fit_p.estimable(Lp)
-            Vp = fit_p.variance(Lp)
-            reml["pbib_mean"] = np.where(est_p, fit_p.estimate(Lp).ravel(), np.nan)
-            reml["pbib_se"] = np.where(est_p, np.sqrt(np.clip(np.diag(Vp), 0, None)), np.nan)
-            ok = np.flatnonzero(est_p)
-            Vpe = Vp[np.ix_(ok, ok)]
-            dd = np.diag(Vpe)
-            iu = np.triu_indices(len(ok), 1)
-            reml["pbib_pair_se"] = np.sqrt(np.clip(dd[iu[0]] + dd[iu[1]] - 2 * Vpe[iu], 0, None))
-            C = Lp[ok[:-1]] - Lp[ok[-1]]  # genotype contrasts
-            cb = C @ fit_p.beta
-            F_w = float(cb @ np.linalg.solve(C @ fit_p.XtViX_pinv @ C.T, cb) / C.shape[0])
+            fit_p = solver.genotypes_fixed(y, reps_random=True)
+            reml["pbib_mean"] = fit_p.mean
+            reml["pbib_se"] = np.sqrt(fit_p.d + np.sum(fit_p.A ** 2, axis=1))
+            reml["pbib_pair_se"] = difference_se_summary(fit_p.d, fit_p.A)  # mean, min, max
             reml["pbib"] = fit_p
-            reml["pbib_F"] = F_w
-            reml["pbib_q"] = C.shape[0]
+            reml["pbib_F"], reml["pbib_q"] = fit_p.wald
             if "genotype" in fit_r.boundary:
                 flags.append(Flag("REML_GENOTYPE_VARIANCE_ZERO", Severity.WARNING,
                                   "REML estimate of the genotypic variance is 0 (boundary). Heritability "
@@ -275,8 +254,8 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
             reml = {}
 
     # ---- variance components
-    k_h = d1.ems_coefficient("Genotype", G)
-    ms_g_adj = s1[2] / d1.dfs[2] if d1.dfs[2] else float("nan")
+    k_h = model.k_entry_adjusted()
+    ms_g_adj = s1[2] / df1[2] if df1[2] else float("nan")
     s2g_h = (ms_g_adj - ms_e) / k_h
     vcs = []
     extra = {}
@@ -308,7 +287,7 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
         q, F_w = reml["pbib_q"], reml["pbib_F"]
         p_w = float(_st.f.sf(F_w, q, err_df))
         sem = float(np.nanmean(reml["pbib_se"]))
-        sed = float(np.mean(reml["pbib_pair_se"]))
+        sed = reml["pbib_pair_se"][0]
         gm_ = float(y.mean())
         extra["adarsh"] = {
             "error_ms": s2e_p, "error_df": err_df, "cv_percent": 100 * np.sqrt(s2e_p) / gm_ if gm_ > 0 else np.nan,
@@ -318,8 +297,8 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
         }
         anova_tables.append(AnovaTable(
             "ANOVA (AdarshAlphaLattice thesis format)",
-            (AnovaRow("Replication", d1.dfs[0], s1[0], s1[0] / d1.dfs[0]),
-             AnovaRow("Blocks within replication", d1.dfs[1], s1[1], s1[1] / d1.dfs[1] if d1.dfs[1] else None),
+            (AnovaRow("Replication", df1[0], s1[0], s1[0] / df1[0]),
+             AnovaRow("Blocks within replication", df1[1], s1[1], s1[1] / df1[1] if df1[1] else None),
              AnovaRow("Genotype (adjusted, REML)", q, F_w * s2e_p * q, F_w * s2e_p, F_w, p_w, "Error (REML)"),
              AnovaRow("Error (REML)", err_df, s2e_p * err_df, s2e_p)),
             "Replication and block MS: sequential least squares (aov); genotype and error: REML with "
@@ -346,24 +325,22 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
         means["blup"] = reml["blup"]
 
     # ---- SE(d) and CD
-    def _pair_stats(V, est):
-        Vs = V[np.ix_(est, est)]
-        dd = np.diag(Vs)
-        S = np.sqrt(np.clip(dd[:, None] + dd[None, :] - 2 * Vs, 0, None))[np.triu_indices(len(dd), 1)]
-        return float(np.sqrt(mean_pairwise_diff_variance(Vs))), float(S.min()), float(S.max())
+    def _pair_stats(d_, A):  # root mean pairwise variance, smallest and largest SE(d)
+        return float(np.sqrt(mean_difference_variance(d_, A))), *difference_se_summary(d_, A)[1:]
 
     rows = []
     if "adarsh" in extra:
         a = extra["adarsh"]
         rows.append({"comparison": "two genotypes (AdarshAlphaLattice / PBIB.test: mean pairwise SE)",
-                     "se_d": a["sed"], "se_d_min": float(reml["pbib_pair_se"].min()),
-                     "se_d_max": float(reml["pbib_pair_se"].max()), "cd": a["cd"], "alpha": spec.alpha})
-    if "Vf" in reml:
-        a, lo, hi = _pair_stats(reml["Vf"], np.isfinite(reml["blue"]))
+                     "se_d": a["sed"], "se_d_min": reml["pbib_pair_se"][1],
+                     "se_d_max": reml["pbib_pair_se"][2], "cd": a["cd"], "alpha": spec.alpha})
+    if "fixed" in reml:
+        fx = reml["fixed"]
+        a, lo, hi = _pair_stats(fx.d[fx.estimable], fx.A[fx.estimable])
         rows.append({"comparison": "two genotypes (REML BLUEs, blocks random)", "se_d": a, "se_d_min": lo,
                      "se_d_max": hi, "cd": base.critical_difference(a, err_df, spec.alpha), "alpha": spec.alpha})
     if ms_e > 0:
-        a, lo, hi = _pair_stats(Vi, est_i)
+        a, lo, hi = _pair_stats(di[est_i], Ai[est_i])
         rows.append({"comparison": "two genotypes (intra-block, blocks fixed)", "se_d": a, "se_d_min": lo,
                      "se_d_max": hi, "cd": base.critical_difference(a, err_df, spec.alpha), "alpha": spec.alpha})
     se_tab = pd.DataFrame(rows, columns=["comparison", "se_d", "se_d_min", "se_d_max", "cd", "alpha"])
@@ -376,10 +353,9 @@ def _analyse_trait(df: pd.DataFrame, spec: AlphaLatticeSpec, trait: str) -> Trai
     if not gm > 0:
         flags.append(Flag("CV_UNDEFINED", Severity.INFO, "CV% undefined (grand mean <= 0).", trait))
     extra.update(
-        tukey_nonadditivity=None if degenerate else tukey_nonadditivity(y, [("Rep", R), ("Block", Bk), ("Genotype", G)],
-                                                                         fit_i.X @ fit_i.beta),
-        residuals=base.residual_frame(fit_i, d.index, ms_e, {"genotype": d[spec.genotype].to_numpy(),
-                                                             "block": rbkey.to_numpy()}),
+        tukey_nonadditivity=None if degenerate else tukey_nonadditivity_absorbed(model, y, y - resid),
+        residuals=base.residual_table(y - resid, resid, model.leverage(), d.index, ms_e,
+                                      {"genotype": d[spec.genotype].to_numpy(), "block": rbkey.to_numpy()}),
         n_reps=nr, n_blocks=nb,
     )
     return TraitResult(trait=trait, n_obs=n, grand_mean=gm, anova=tuple(anova_tables), means=means,

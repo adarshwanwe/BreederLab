@@ -57,12 +57,8 @@ from breederlab.core.results import (
     VarianceComponents,
 )
 from breederlab.experimental_designs import base
-from breederlab.statistical_analysis.diagnostics import tukey_nonadditivity
-from breederlab.statistical_analysis.linear import (
-    LeastSquaresFit,
-    SequentialDecomposition,
-    indicator_matrix,
-)
+from breederlab.statistical_analysis.absorption import difference_se_summary, entry_block_model, pair_table
+from breederlab.statistical_analysis.diagnostics import tukey_nonadditivity_absorbed
 
 MODEL = "y_ij = mu + g_i + b_j + e_ij"
 ASSUMPTIONS = (
@@ -127,7 +123,6 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
     y = d[trait].to_numpy(float)
     gc, glev = base.encode(d[spec.genotype])
     bc, blev = base.encode(d[spec.block])
-    G, B = indicator_matrix(gc, len(glev)), indicator_matrix(bc, len(blev))
     ng, nb, n = len(glev), len(blev), len(y)
     if ng < len(df[spec.genotype].unique()):
         lost = sorted(set(df[spec.genotype]) - set(glev), key=str)
@@ -135,17 +130,17 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
                           f"Genotype(s) with no observations for this trait: {lost}", trait))
 
     balanced = n == ng * nb  # duplicates already excluded, so n == g*r <=> complete
-    dec_gb = SequentialDecomposition.build([("Block", B), ("Genotype", G)])
-    dec_bg = SequentialDecomposition.build([("Genotype", G), ("Block", B)])
-    err_df = dec_gb.residual_df
+    model = entry_block_model(gc, ng, bc, nb)
+    err_df, df_g = model.residual_df, model.df_entry_adjusted
     if err_df <= 0:
         raise EstimationError(f"[{trait}] No error degrees of freedom remain.")
-    if dec_gb.dfs[1] != ng - 1:
+    if df_g != ng - 1:
         flags.append(Flag("NOT_CONNECTED", Severity.BLOCKING,
                           "Genotype effects are not all estimable after adjusting for blocks "
                           "(design disconnected by missing plots).", trait))
-    ss_err = dec_gb.residual_ss(y)
-    ss_tot = dec_gb.total_ss(y)
+    resid = model.residuals(y)
+    yc = y - y.mean()
+    ss_err, ss_tot = float(resid @ resid), float(yc @ yc)
     flags += base.low_df_flag(err_df, trait)
     # sums of squares at rounding-noise level are exactly zero (audit D1)
     floor = base.rounding_floor(y)
@@ -157,22 +152,22 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
 
     ss_err, ss_tot = float(clean(ss_err)), float(clean(ss_tot))
     ms_err = ss_err / err_df
-    ss_gb = clean(dec_gb.ss(y))
+    ss_gb = clean([np.sum((yc - model.sweep_blocks(yc)) ** 2), np.sum(model.entry_adjusted(yc) ** 2)])
     rows_adj = (
-        base.f_row("Block" if balanced else "Block (ignoring genotypes)", dec_gb.dfs[0], ss_gb[0], ms_err, err_df),
-        base.f_row("Genotype" if balanced else "Genotype (eliminating blocks)", dec_gb.dfs[1], ss_gb[1], ms_err, err_df),
+        base.f_row("Block" if balanced else "Block (ignoring genotypes)", nb - 1, ss_gb[0], ms_err, err_df),
+        base.f_row("Genotype" if balanced else "Genotype (eliminating blocks)", df_g, ss_gb[1], ms_err, err_df),
         AnovaRow("Error", err_df, ss_err, ms_err),
         AnovaRow("Total", n - 1, ss_tot),
     )
     tables = [AnovaTable("ANOVA" if balanced else "ANOVA (genotypes adjusted for blocks)",
                          rows_adj, "sequential: Block, Genotype" + (" (= orthogonal; all types agree)" if balanced else ""))]
     if not balanced:
-        ss_bg = clean(dec_bg.ss(y))
+        ss_bg = clean([np.sum((yc - model.sweep_entries(yc)) ** 2), np.sum(model.block_component(yc) ** 2)])
         tables.append(AnovaTable(
             "ANOVA (blocks adjusted for genotypes)",
             (
-                base.f_row("Genotype (ignoring blocks)", dec_bg.dfs[0], ss_bg[0], ms_err, err_df),
-                base.f_row("Block (eliminating genotypes)", dec_bg.dfs[1], ss_bg[1], ms_err, err_df),
+                base.f_row("Genotype (ignoring blocks)", ng - 1, ss_bg[0], ms_err, err_df),
+                base.f_row("Block (eliminating genotypes)", model.block_rank, ss_bg[1], ms_err, err_df),
                 AnovaRow("Error", err_df, ss_err, ms_err),
                 AnovaRow("Total", n - 1, ss_tot),
             ),
@@ -181,7 +176,7 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
 
     # ---- variance components (Henderson III; genotype random, block fixed)
     ms_g = rows_adj[1].ms
-    k = dec_gb.ems_coefficient("Genotype", G)
+    k = model.k_entry_adjusted()
     s2g = (ms_g - ms_err) / k
     reps_per_g = np.bincount(gc, minlength=ng)
     r_entry = float(nb if balanced else ng / np.sum(1.0 / reps_per_g))  # harmonic mean
@@ -196,22 +191,17 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
     flags += base.variance_component_flags(vcs, trait, degenerate)
 
     # ---- LS means (genotype fixed)
-    X = np.hstack([np.ones((n, 1)), B, G])
-    fit = LeastSquaresFit.fit(X, y)
-    L = np.hstack([np.ones((ng, 1)), np.full((ng, nb), 1.0 / nb), np.eye(ng)])
-    est = fit.estimate(L).ravel()
-    V = fit.variance(L, ms_err if ms_err > 0 else np.nan)
-    estimable = fit.estimable(L)
+    est, A, estimable = model.ls_means(y, np.full(nb, 1.0 / nb))
+    s2 = ms_err if ms_err > 0 else np.nan
+    d_, A = s2 / model.r, np.sqrt(s2) * A
     raw = d.groupby(spec.genotype)[trait].agg(["mean", "count"]).reindex(glev)
     means = pd.DataFrame({
         "genotype": glev,
         "n": raw["count"].to_numpy(),
         "raw_mean": raw["mean"].to_numpy(),
         "ls_mean": np.where(estimable, est, np.nan),
-        "se_mean": np.where(estimable, np.sqrt(np.diag(V)), np.nan),
+        "se_mean": np.where(estimable, np.sqrt(d_ + np.sum(A ** 2, axis=1)), np.nan),
     })
-    iu = np.triu_indices(ng, 1)
-    se_pairs = np.sqrt(np.diag(V)[iu[0]] + np.diag(V)[iu[1]] - 2 * V[iu])
     if balanced:
         se_d = float(np.sqrt(2 * ms_err / nb)) if ms_err > 0 else float("nan")
         se_tab = pd.DataFrame([{
@@ -222,13 +212,11 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
         se_tab = pd.DataFrame([
             {"comparison": f"between two genotypes ({lab} over all pairs)", "se_d": v,
              "cd": base.critical_difference(v, err_df, spec.alpha), "alpha": spec.alpha}
-            for lab, v in ((("mean", float(np.mean(se_pairs))), ("min", float(np.min(se_pairs))),
-                            ("max", float(np.max(se_pairs)))) if ms_err > 0 else
-                           (("mean", np.nan), ("min", np.nan), ("max", np.nan)))
+            for lab, v in zip(("mean", "min", "max"), difference_se_summary(d_, A))
         ])
         flags.append(Flag("UNEQUAL_SED", Severity.INFO,
-                          "Unbalanced data: SE(d) differs between pairs; pair-specific values "
-                          "are available in extra['se_d_pairs'].", trait))
+                          "Unbalanced data: SE(d) differs between pairs. The table gives the mean, minimum "
+                          "and maximum.", trait))
 
     gm = float(y.mean())
     cv = 100 * np.sqrt(ms_err) / gm if gm > 0 else float("nan")
@@ -241,13 +229,11 @@ def _analyse_trait(df: pd.DataFrame, spec: RCBDSpec, trait: str) -> TraitResult:
         error_df=err_df, error_ms=float(ms_err), flags=tuple(flags),
         extra={"balanced": balanced,
                "tukey_nonadditivity": None if degenerate else
-               tukey_nonadditivity(y, [("Block", B), ("Genotype", G)], fit.X @ fit.beta),
-               "residuals": base.residual_frame(
-                   fit, d.index, ms_err,
+               tukey_nonadditivity_absorbed(model, y, y - resid),
+               "residuals": base.residual_table(
+                   y - resid, resid, model.leverage(), d.index, ms_err,
                    {"genotype": d[spec.genotype].to_numpy(), "block": d[spec.block].to_numpy()}),
-               "se_d_pairs": pd.DataFrame({"g1": np.array(glev, dtype=object)[iu[0]],
-                                           "g2": np.array(glev, dtype=object)[iu[1]],
-                                           "se_d": se_pairs})},
+               "se_d_pairs": pair_table(glev, d_, A)},
     )
 
 

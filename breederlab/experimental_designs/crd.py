@@ -56,11 +56,7 @@ from breederlab.core.results import (
     VarianceComponents,
 )
 from breederlab.experimental_designs import base
-from breederlab.statistical_analysis.linear import (
-    LeastSquaresFit,
-    SequentialDecomposition,
-    indicator_matrix,
-)
+from breederlab.statistical_analysis.absorption import difference_se_summary, entry_block_model, pair_table
 
 MODEL = "y_ij = mu + g_i + e_ij"
 ASSUMPTIONS = (
@@ -113,7 +109,6 @@ def _analyse_trait(df: pd.DataFrame, spec: CRDSpec, trait: str) -> TraitResult:
     d, flags = base.drop_missing_trait(df, trait)
     y = d[trait].to_numpy(float)
     gc, glev = base.encode(d[spec.genotype])
-    G = indicator_matrix(gc, len(glev))
     ng, n = len(glev), len(y)
     if ng < df[spec.genotype].nunique():
         lost = sorted(set(df[spec.genotype]) - set(glev), key=str)
@@ -122,8 +117,8 @@ def _analyse_trait(df: pd.DataFrame, spec: CRDSpec, trait: str) -> TraitResult:
     if ng < 2:
         raise EstimationError(f"[{trait}] Fewer than two genotypes have observations.")
 
-    dec = SequentialDecomposition.build([("Genotype", G)])
-    err_df = dec.residual_df
+    model = entry_block_model(gc, ng, np.zeros(n, int), 1)
+    err_df = model.residual_df
     if err_df <= 0:
         raise EstimationError(f"[{trait}] No error degrees of freedom remain.")
     reps = np.bincount(gc, minlength=ng)
@@ -134,20 +129,22 @@ def _analyse_trait(df: pd.DataFrame, spec: CRDSpec, trait: str) -> TraitResult:
                           "the error estimate, and their means have the largest standard errors.", trait))
     flags += base.low_df_flag(err_df, trait)
 
-    ss_err, ss_tot = dec.residual_ss(y), dec.total_ss(y)
+    resid = model.residuals(y)
+    ss_err, ss_tot = float(resid @ resid), float(np.sum((y - y.mean()) ** 2))
+    ss_g = float(np.sum(model.entry_adjusted(y) ** 2))
     # sums of squares at rounding-noise level are exactly zero (audit D1)
     floor = base.rounding_floor(y)
     degenerate = base.degenerate_variation_flags(ss_err, ss_tot, floor, trait)
     flags += degenerate
-    ss_g, ss_err, ss_tot = (0.0 if v <= floor else float(v) for v in (dec.ss(y)[0], ss_err, ss_tot))
+    ss_g, ss_err, ss_tot = (0.0 if v <= floor else float(v) for v in (ss_g, ss_err, ss_tot))
     ms_err = ss_err / err_df
-    g_row = base.f_row("Genotype", dec.dfs[0], ss_g, ms_err, err_df)
+    g_row = base.f_row("Genotype", model.df_entry_adjusted, ss_g, ms_err, err_df)
     table = AnovaTable("ANOVA", (g_row, AnovaRow("Error", err_df, ss_err, ms_err),
                                  AnovaRow("Total", n - 1, ss_tot)),
                        "between and within genotypes (one factor: all types agree)")
 
     # ---- variance components (genotype random)
-    k = dec.ems_coefficient("Genotype", G)
+    k = model.k_entry_adjusted()
     s2g = (g_row.ms - ms_err) / k
     r_entry = float(reps[0]) if balanced else float(ng / np.sum(1.0 / reps))  # harmonic mean
     method = "ANOVA / Henderson Method III" + ("" if balanced else " (unequal replication: exact EMS coefficient)")
@@ -160,27 +157,23 @@ def _analyse_trait(df: pd.DataFrame, spec: CRDSpec, trait: str) -> TraitResult:
     flags += base.variance_component_flags(vcs, trait, degenerate)
 
     # ---- means (genotype fixed); in a CRD the least-squares mean is the arithmetic mean
-    fit = LeastSquaresFit.fit(np.hstack([np.ones((n, 1)), G]), y)
-    L = np.hstack([np.ones((ng, 1)), np.eye(ng)])
-    V = fit.variance(L, ms_err if ms_err > 0 else np.nan)
+    d_ = (ms_err if ms_err > 0 else np.nan) / reps
+    none = np.zeros((ng, 0))
     means = pd.DataFrame({
         "genotype": glev,
         "n": reps,
         "raw_mean": d.groupby(spec.genotype)[trait].mean().reindex(glev).to_numpy(),
-        "ls_mean": fit.estimate(L).ravel(),
-        "se_mean": np.sqrt(np.diag(V)),
+        "ls_mean": model.entry_means(y),
+        "se_mean": np.sqrt(d_),
     })
-    iu = np.triu_indices(ng, 1)
-    v = np.diag(V)
-    se_pairs = np.sqrt(v[iu[0]] + v[iu[1]] - 2 * V[iu])
     if balanced:
         rows = [("between two genotypes", float(np.sqrt(2 * ms_err / reps[0])) if ms_err > 0 else np.nan)]
     else:
-        rows = [(f"between two genotypes ({lab} over all pairs)", float(fn(se_pairs)))
-                for lab, fn in (("mean", np.mean), ("min", np.min), ("max", np.max))]
+        rows = [(f"between two genotypes ({lab} over all pairs)", se)
+                for lab, se in zip(("mean", "min", "max"), difference_se_summary(d_, none))]
         flags.append(Flag("UNEQUAL_SED", Severity.INFO,
-                          "Unequal replication: SE(d) differs between pairs; pair-specific values "
-                          "are available in extra['se_d_pairs'].", trait))
+                          "Unequal replication: SE(d) differs between pairs. The table gives the mean, "
+                          "minimum and maximum.", trait))
     se_tab = pd.DataFrame([{"comparison": lab, "se_d": se,
                             "cd": base.critical_difference(se, err_df, spec.alpha), "alpha": spec.alpha}
                            for lab, se in rows])
@@ -193,15 +186,14 @@ def _analyse_trait(df: pd.DataFrame, spec: CRDSpec, trait: str) -> TraitResult:
     labels = {"genotype": d[spec.genotype].to_numpy()}
     if spec.replication:
         labels["replication"] = d[spec.replication].to_numpy()
-    names = np.array(glev, dtype=object)
     return TraitResult(
         trait=trait, n_obs=n, grand_mean=gm, anova=(table,), means=means, standard_errors=se_tab,
         variance_components=vcs, cv_percent=float(cv), error_df=err_df, error_ms=float(ms_err),
         flags=tuple(flags),
         # Tukey's non-additivity test needs two factors, so it does not exist for a CRD
         extra={"balanced": balanced, "tukey_nonadditivity": None,
-               "residuals": base.residual_frame(fit, d.index, ms_err, labels),
-               "se_d_pairs": pd.DataFrame({"g1": names[iu[0]], "g2": names[iu[1]], "se_d": se_pairs})},
+               "residuals": base.residual_table(y - resid, resid, model.leverage(), d.index, ms_err, labels),
+               "se_d_pairs": pair_table(glev, d_, none)},
     )
 
 

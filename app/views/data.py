@@ -20,7 +20,7 @@ if src == "Upload file":
         sheet = None
         if up.name.lower().endswith((".xlsx", ".xls", ".xlsm")):
             try:
-                sheet = st.selectbox("Sheet", list_sheets(content))
+                sheet = st.selectbox("Sheet", state.memo("sheets", up.file_id, lambda: list_sheets(content)))
             except Exception as exc:  # unreadable workbook
                 st.error(f"Could not open workbook: {exc}")
                 st.stop()
@@ -79,7 +79,8 @@ with tab_prev:
                "itself is never changed.")
 
 with tab_cols:
-    rep = validate_dataset(df, missing_code_counts=t.missing_code_counts)
+    rep = state.memo("columns", state.data_key(),
+                     lambda: validate_dataset(df, missing_code_counts=t.missing_code_counts))
     ui.table(rep.columns)
     st.caption("Roles are assigned on the Design & analysis page. A column is numeric only if every "
                "non-missing entry is a number.")
@@ -88,7 +89,8 @@ with tab_issues:
     inv = (t.invalid_cells[~t.invalid_cells["column"].isin(st.session_state.invalid_to_missing)]
            if len(t.invalid_cells) else t.invalid_cells)
     cand = sorted(set(state.numeric_columns(df)) | set(inv["column"] if len(inv) else []))
-    rep = validate_dataset(df, traits=cand, invalid_cells=inv, missing_code_counts=t.missing_code_counts)
+    rep = state.memo("issues", state.data_key(), lambda: validate_dataset(
+        df, traits=cand, invalid_cells=inv, missing_code_counts=t.missing_code_counts))
     flags = [f for f in rep.flags if f.code != "MISSING_VALUES"]
     ui.flags(flags, "No duplicate rows, invalid entries or constant numeric columns found.")
     if len(rep.duplicate_rows):

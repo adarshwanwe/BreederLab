@@ -51,6 +51,26 @@ def _sheet_name(prefix: str, name: str, used: set) -> str:
     return out
 
 
+FAST_ROWS = 500
+
+
+def _write_rows_fast(ws, df: pd.DataFrame, row: int, p_cols) -> None:
+    """Same cells as the loop in _write_df, column by column with the type decided once per column."""
+    for j, c in enumerate(df.columns, start=1):
+        s = df.iloc[:, j - 1]
+        if pd.api.types.is_float_dtype(s):
+            fmt = P_FMT if c in p_cols else NUM
+            for i, v in enumerate(s.tolist(), start=row):
+                ws.cell(i, j, v if v == v and abs(v) != float("inf") else None).number_format = fmt
+        elif pd.api.types.is_bool_dtype(s) or pd.api.types.is_integer_dtype(s):
+            for i, v in enumerate(s.tolist(), start=row):
+                ws.cell(i, j, v)
+        else:
+            for i, v in enumerate(s.tolist(), start=row):
+                if v is not None and v == v:
+                    _text(ws, i, j, v if isinstance(v, (int, str, float)) else str(v))
+
+
 def _write_df(ws, df: pd.DataFrame, row: int, title: str | None = None, note: str | None = None,
               p_cols=("p", "p (genotypes)", "Pr(>F)")) -> int:
     if title:
@@ -63,6 +83,9 @@ def _write_df(ws, df: pd.DataFrame, row: int, title: str | None = None, note: st
         cell = _text(ws, row, j, str(c))
         cell.font, cell.fill, cell.border = HEAD, HEAD_FILL, THIN
         cell.alignment = Alignment(wrap_text=True, vertical="center")
+    if len(df) > FAST_ROWS:
+        _write_rows_fast(ws, df, row + 1, p_cols)
+        return row + len(df) + 2
     for i, rec in enumerate(df.itertuples(index=False), start=row + 1):
         for j, v in enumerate(rec, start=1):
             if isinstance(v, (float, np.floating)):
@@ -82,7 +105,7 @@ def _write_df(ws, df: pd.DataFrame, row: int, title: str | None = None, note: st
 
 def _autowidth(ws, max_width=60):
     widths = {}
-    for row in ws.iter_rows():
+    for row in ws.iter_rows(max_row=min(ws.max_row, 1000)):  # the first rows show the width needed
         for c in row:
             if c.value is not None:
                 widths[c.column] = max(widths.get(c.column, 0), min(max_width, len(str(c.value)) + 2))
@@ -163,7 +186,9 @@ def _extras_sheets(wb, used, ex: dict) -> None:
             extra_note = f"θ = {mv['tocher_theta']:.6g}" if key == "tocher" else f"distance: {cr.distance}"
             r = _write_df(ws, pd.DataFrame({"Genotype": cr.membership.index.astype(str),
                                             "Cluster": cr.membership.to_numpy()}), r, f"{title}: membership", extra_note)
-            r = _write_df(ws, _mat(cr.intra_inter, ""), r, f"{title}: intra- (diagonal) and inter-cluster distances")
+            r = _write_df(ws, _mat(cr.intra_inter, ""), r, f"{title}: intra- (diagonal) and inter-cluster distances",
+                          f"The {len(cr.intra_inter)} largest of {len(cr.sizes)} clusters"
+                          if len(cr.intra_inter) < len(cr.sizes) else None)
             r = _write_df(ws, _mat(cr.cluster_means, "Cluster"), r, f"{title}: cluster means")
         if "contribution" in mv:
             _write_df(ws, mv["contribution"], r, "Contribution of traits to divergence (Singh 1981)")

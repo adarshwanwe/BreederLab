@@ -8,7 +8,7 @@ from breederlab.core.exceptions import DesignError, SpecificationError
 from breederlab.experimental_designs import alpha_lattice as al
 from breederlab.experimental_designs.alpha_lattice import AlphaLatticeSpec, analyse_alpha_lattice
 from breederlab.simulation.synthetic import simulate_alpha_lattice
-from breederlab.statistical_analysis import reml
+from breederlab.statistical_analysis import reml, reml_blocks
 
 SPEC = AlphaLatticeSpec(genotype="genotype", replication="rep", block="block", traits=["yield"])
 
@@ -57,7 +57,7 @@ def test_zero_genetic_variance_boundary_flag():
 
 
 def test_reml_unavailable_falls_back_to_intra_block(monkeypatch):
-    monkeypatch.setattr(reml, "MAX_DENSE_N", 10)
+    monkeypatch.setattr(reml_blocks, "MAX_BLOCKS", 10)
     df, _ = simulate_alpha_lattice(seed=2)
     tr = analyse_alpha_lattice(df, SPEC)["yield"]
     assert any(f.code == "REML_UNAVAILABLE" for f in tr.flags)

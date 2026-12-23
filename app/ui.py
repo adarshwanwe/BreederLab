@@ -72,10 +72,16 @@ def p_text(p) -> str:
     return "<0.0001" if p < 1e-4 else f"{p:.4f}"
 
 
+MAX_TABLE_ROWS = 5000  # rows sent to the browser; downloads and reports always hold all rows
+
+
 def table(df: pd.DataFrame, height: int | str = "auto", key: str | None = None, raw: bool = False,
           **kw) -> None:
     """Interactive table. Results get consistent number formatting (values stay numeric for
     sorting); p-values are shown as text (<0.0001). raw=True shows data exactly as stored."""
+    if len(df) > MAX_TABLE_ROWS:
+        st.caption(f"First {MAX_TABLE_ROWS:,} of {len(df):,} rows shown.")
+        df = df.head(MAX_TABLE_ROWS)
     cfg = {}
     if not raw:
         df = df.copy()

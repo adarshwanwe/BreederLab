@@ -30,6 +30,7 @@ from scipy.cluster.hierarchy import dendrogram, leaves_list, linkage  # noqa: E4
 from scipy.spatial import ConvexHull  # noqa: E402
 
 from breederlab.multivariate import pca as _pca  # noqa: E402
+from breederlab.multivariate.divergence import _ward_tree  # noqa: E402
 
 # ---------------------------------------------------------------- fonts
 _FONT_DIR = Path(__file__).with_name("fonts")
@@ -518,14 +519,19 @@ def _arrow_scale(S, L):
                       np.abs(S[:, 1]).max() / max(np.abs(L[:, 1]).max(), 1e-12))
 
 
+MAX_LABELS = 200
+
+
 def _which_labels(data, scores, opts) -> list:
     mode = opts.get("label_mode", "most extreme")
     n = int(opts.get("label_n", 10))
     idx = list(scores.index)
     if mode == "none":
         return []
-    if mode == "all":
+    if mode == "all" and len(idx) <= MAX_LABELS:
         return idx
+    if mode == "all":  # thousands of names would print as a black patch: the most extreme ones instead
+        mode, n = "most extreme", MAX_LABELS
     if mode.startswith("top") and data.means is not None:
         t = opts.get("label_trait") or data.dependent or data.traits[-1]
         if t in data.means:
@@ -1022,7 +1028,7 @@ def cluster_heatmap(data, style, opts):
     for c in sorted(cr.membership.unique()):
         idx = list(cr.membership.index[cr.membership == c])
         if len(idx) > 2:
-            idx = [idx[i] for i in leaves_list(linkage(Z.loc[idx].to_numpy(), "ward"))]
+            idx = [idx[i] for i in leaves_list(_ward_tree(Z.loc[idx].to_numpy()))]
         rows += idx
     col_link = linkage(Z.to_numpy().T, "ward") if Z.shape[1] > 2 else None
     cols = [Z.columns[i] for i in leaves_list(col_link)] if col_link is not None else list(Z.columns)
@@ -1250,6 +1256,23 @@ def _need_group(d, o):
     return None
 
 
+MAX_TREE_NAMES = 400
+
+
+def _need_few_genotypes(d, o):
+    n = len(d.means) if d.means is not None else 0
+    if n > MAX_TREE_NAMES:
+        return (f"{n} genotype names cannot be read on one printed page (limit {MAX_TREE_NAMES}). Use the clustered "
+                "heatmap or the biplot by cluster; the Multivariate page shows the upper part of the tree.")
+    return None
+
+
+def _need_few_clusters(d, o):
+    m = o.get("cluster_method", "Tocher")
+    k = len(d.clusters[m].sizes) if m in d.clusters else 0
+    return f"{m} gave {k} clusters: too many for a readable figure (limit 40). Choose Ward." if k > 40 else None
+
+
 def _need_cluster(d, o):
     m = o.get("cluster_method", "Ward")
     return None if m in d.clusters else f"{m} clustering is not available."
@@ -1319,19 +1342,19 @@ CATALOGUE: list[FigureSpec] = [
     FigureSpec("pca_cos2", "PCA", "Quality of representation (cos²)", "Squared trait–component correlations.",
                pca_cos2, _all(_need_pca, _need_means), (Option("n_pcs", "Components", "int", (2, 8), 5),), 0.9),
     FigureSpec("dendro_rect", "Clustering", "Dendrogram", "Ward tree coloured by cluster.", dendro_rect,
-               _needs_linkage, (_CL,), 0.6),
+               _all(_needs_linkage, _need_few_genotypes), (_CL,), 0.6),
     FigureSpec("dendro_circular", "Clustering", "Circular dendrogram", "Ward tree drawn around a circle; suits many genotypes.",
-               dendro_circular, _needs_linkage, (_CL,), 1.0),
+               dendro_circular, _all(_needs_linkage, _need_few_genotypes), (_CL,), 1.0),
     FigureSpec("cluster_heatmap", "Clustering", "Clustered heatmap",
                "Standardised genotype means, rows grouped by cluster, with cluster and group annotations.",
                cluster_heatmap, _all(_need_means, _need_cluster),
                (_CL, Option("colour_by", "Annotate with", "choice", lambda d: [""] + _group_cols(d), ""), _CM,
                 Option("cap", "Cap z-scores at ±", "float", (1.5, 4.0), 3.0)), 1.2),
     FigureSpec("cluster_means", "Clustering", "Cluster-mean heatmap", "Cluster means, coloured by standardised deviation.",
-               cluster_means, _need_cluster, (_CL,), 0.45),
+               cluster_means, _all(_need_cluster, _need_few_clusters), (_CL,), 0.45),
     FigureSpec("cluster_distances", "Clustering", "Intra- and inter-cluster distances",
                "Average distances within (diagonal) and between clusters (Tocher D² table as a figure).",
-               cluster_distances, _need_cluster,
+               cluster_distances, _all(_need_cluster, _need_few_clusters),
                (Option("cluster_method", "Clustering", "choice", _cluster_methods, "Tocher"),
                 Option("scale", "Show", "choice", ("D (√D²)", "D²"), "D (√D²)")), 0.7),
     FigureSpec("trait_by_group", "Groups", "Traits by group (box plots)",
