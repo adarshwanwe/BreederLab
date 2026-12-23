@@ -1,4 +1,4 @@
-# BreederLab — statistical methods (engine v0.7.0)
+# BreederLab — statistical methods (engine v0.8.0)
 
 This document covers what is implemented and tested so far: the
 least-squares engine, the **CRD**, the **RCBD** (also called RBD), the

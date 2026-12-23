@@ -17,7 +17,8 @@ if len(all_traits) < 2:
     st.stop()
 c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
 traits = c1.multiselect("Traits", all_traits, default=st.session_state.get("mv_traits") or all_traits, key="mv_traits")
-scale = c2.toggle("Standardise traits (correlation PCA)", value=True, key="mv_scale")
+scale = c2.toggle("Standardise", value=True, key="mv_scale",
+                  help="On: PCA of the correlation matrix, so every trait counts equally. Off: covariance matrix.")
 ward_k = c3.slider("Ward clusters", 2, 8, 4, key="ward_k")
 ward_dist = c4.radio("Ward distance", ["standardised Euclidean", "D²"], key="ward_dist")
 state.remember(mv_traits=tuple(traits), mv_scale=bool(scale), ward_k=int(ward_k), ward_dist=ward_dist)

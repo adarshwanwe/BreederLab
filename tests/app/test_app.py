@@ -42,7 +42,7 @@ def _run_analysis(at):
 def test_landing_page_renders():
     at = _fresh()
     assert any("Data" == t.value for t in at.title)
-    assert any("No data loaded" in i.value for i in at.info)
+    assert any("simulated trial" in s.value for s in at.subheader)  # the start page offers the four examples
 
 
 @pytest.mark.parametrize("design", ["crd", "rcbd", "augmented", "alpha"])
@@ -288,3 +288,13 @@ def test_large_file_is_processed_once_not_on_every_click(monkeypatch):
     assert not at.exception and at.slider(key="rank_top").max == 200
     at.switch_page("views/reports.py").run()
     assert not at.exception
+
+
+@pytest.mark.parametrize("design", ["crd", "rcbd", "augmented", "alpha"])
+def test_start_page_example_leads_to_a_trial_map(design):
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    at.button(key=f"plan_{design}").click().run()
+    assert not at.exception and at.session_state["design"] == design
+    at.switch_page("views/design.py").run()
+    assert not at.exception and any(s.value == "Trial map" for s in at.subheader)
+    assert at.selectbox(key="map_trait").options

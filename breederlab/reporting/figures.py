@@ -12,7 +12,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from breederlab.core.results import TraitResult  # noqa: E402
-from breederlab.visualization.plots import BLUE, GRID, ORANGE, TEXT, TEXT2, blom_quantiles  # noqa: E402
+from breederlab.visualization.plots import LEAF, GRID, MARIGOLD, TEXT, TEXT2, blom_quantiles  # noqa: E402
 
 plt.rcParams.update({
     "font.size": 8, "axes.edgecolor": "#bbbbbb", "axes.labelcolor": TEXT2,
@@ -44,8 +44,8 @@ def ranking_png(tr: TraitResult, top_n: int = 25) -> bytes:
     fig, ax = plt.subplots(figsize=(6.3, max(2.2, 0.17 * len(m) + 0.8)))
     y = np.arange(len(m))
     is_chk = (m["type"] == "check").to_numpy() if "type" in m else np.zeros(len(m), bool)
-    for mask, color, marker, lab in ((~is_chk, BLUE, "o", "Test entries" if "type" in m else "Genotypes"),
-                                     (is_chk, ORANGE, "D", "Checks")):
+    for mask, color, marker, lab in ((~is_chk, LEAF, "o", "Test entries" if "type" in m else "Genotypes"),
+                                     (is_chk, MARIGOLD, "D", "Checks")):
         if mask.any():
             ax.errorbar(m[mc].to_numpy()[mask], y[mask], xerr=m["se_mean"].to_numpy()[mask], fmt=marker,
                         color=color, ms=4, elinewidth=1, capsize=0, label=lab, mec="white", mew=0.6)
@@ -64,14 +64,14 @@ def residual_png(tr: TraitResult) -> bytes:
     r = tr.extra["residuals"]
     r = r[r["informative"]]
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.3, 2.5))
-    a1.scatter(r["fitted"], r["studentized"], s=12, color=BLUE, edgecolor="white", lw=0.4)
+    a1.scatter(r["fitted"], r["studentized"], s=12, color=LEAF, edgecolor="white", lw=0.4)
     for v in (-3, 3):
         a1.axhline(v, color="#bbbbbb", ls=":", lw=0.8)
     a1.axhline(0, color="#999999", lw=0.8)
     a1.set(xlabel="fitted value", ylabel="studentized residual", title="Residuals vs fitted")
     s = np.sort(r["studentized"].to_numpy())
     q = blom_quantiles(len(s))
-    a2.scatter(q, s, s=12, color=BLUE, edgecolor="white", lw=0.4)
+    a2.scatter(q, s, s=12, color=LEAF, edgecolor="white", lw=0.4)
     a2.plot([q.min(), q.max()], [q.min(), q.max()], color="#999999", lw=0.8)
     a2.set(xlabel="normal quantile", ylabel="studentized residual", title="Normal Q-Q")
     fig.tight_layout()
@@ -103,7 +103,7 @@ def biplot_png(scores: pd.DataFrame, loadings: pd.DataFrame, pct, groups=None) -
     fig, ax = plt.subplots(figsize=(6.3, 4.6))
     colors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
     if groups is None:
-        ax.scatter(scores.iloc[:, 0], scores.iloc[:, 1], s=14, color=BLUE, edgecolor="white", lw=0.4)
+        ax.scatter(scores.iloc[:, 0], scores.iloc[:, 1], s=14, color=LEAF, edgecolor="white", lw=0.4)
     else:
         g = groups.loc[scores.index]
         for k, cl in enumerate(sorted(g.unique())):

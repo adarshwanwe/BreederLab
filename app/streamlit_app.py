@@ -27,9 +27,10 @@ if freshness.ensure_fresh("breederlab", ROOT / "breederlab", dependents=("state"
 import state  # noqa: E402
 import ui  # noqa: E402
 from breederlab import __version__  # noqa: E402
+from breederlab.services import analysis as svc  # noqa: E402
 
 st.set_page_config(page_title="BreederLab", page_icon="🌱", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 ui.inject_css()
 state.init()
 
@@ -47,29 +48,29 @@ pages = {
     ],
     "Reference": [st.Page("views/methods.py", title="Methods", icon=":material/menu_book:")],
 }
-st.logo(str(APP / "assets" / "logo.svg"), size="large")
+st.logo(str(APP / "assets" / "logo.svg"), size="large", icon_image=str(APP / "assets" / "icon.svg"))
 nav = st.navigation(pages)
 
 with st.sidebar:
-    st.markdown(f'<div class="bl-tag">Plant breeding statistics · engine v{__version__}</div>',
-                unsafe_allow_html=True)
     st.text_input("Project", key="project_name")
     raw = st.session_state.raw
     spec_ok = raw is not None and state.current_spec() is not None
     current = state.result_is_current()
     stale = st.session_state.result is not None and not current
 
-    def mark(ok):
-        return "●" if ok else "○"
+    def stage(name, status, detail):  # user-controlled text is escaped before entering raw HTML (audit D11)
+        return (f'<div class="bl-stage {status}"><i></i><div><b>{name}</b><br><span>{html.escape(detail)}</span>'
+                "</div></div>")
 
     st.markdown(
-        '<div class="bl-step">'
-        # user-controlled text is escaped before entering raw HTML (audit D11)
-        f"{mark(raw is not None)} <b>Data</b> {'· ' + html.escape(raw.filename) if raw is not None else ''}<br>"
-        f"{mark(spec_ok)} <b>Design</b> {'· ' + html.escape(st.session_state.design.upper()) if spec_ok else ''}<br>"
-        f"{mark(current)} <b>Analysis</b> {'· out of date, re-run' if stale else ''}"
-        "</div>", unsafe_allow_html=True)
+        stage("Data", "done" if raw is not None else "", raw.filename if raw is not None else "No file yet")
+        + stage("Design", "done" if spec_ok else "",
+                svc.DESIGNS[st.session_state.design].label if spec_ok else "Not chosen yet")
+        + stage("Analysis", "done" if current else "stale" if stale else "",
+                "Up to date" if current else "Out of date: run again" if stale else "Not run yet"),
+        unsafe_allow_html=True)
     if st.session_state.is_example:
-        st.caption("⚠ Simulated example data loaded")
+        st.caption("Simulated example data loaded")
+    st.markdown(f'<div class="bl-tag">Version {__version__}</div>', unsafe_allow_html=True)
 
 nav.run()

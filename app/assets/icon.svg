@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="34" viewBox="0 0 32 34" role="img" aria-label="BreederLab">
+  <g transform="translate(3,3)">
+    <path d="M13 27 C13 17 13 12 13 6" stroke="#2f8f5f" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <path d="M13 13 C6 13 2 9 2 3 C8 3 13 7 13 13 Z" fill="#2f8f5f"/>
+    <path d="M13 18 C20 18 24 13 24 8 C18 8 13 12 13 18 Z" fill="#e09412"/>
+  </g>
+</svg>

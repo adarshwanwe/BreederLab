@@ -1,4 +1,4 @@
-# BreederLab (v0.7.0)
+# BreederLab (v0.8.0)
 
 [![Open the app](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://breederlab-adarsh.streamlit.app/)
 
@@ -179,6 +179,6 @@ GitHub's "Cite this repository" button gives the reference from
 [CITATION.cff](CITATION.cff):
 
 > Wanwe, A. (2026). *BreederLab: a statistical analysis platform for plant breeding
-> field trials* (Version 0.7.0) [Computer software].
+> field trials* (Version 0.8.0) [Computer software].
 > https://github.com/adarshwanwe/BreederLab
 

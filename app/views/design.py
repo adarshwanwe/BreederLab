@@ -8,6 +8,7 @@ import ui
 from breederlab.core.exceptions import BreederLabError
 from breederlab.reporting.methods_text import METHODS
 from breederlab.services import analysis as svc
+from breederlab.visualization import plots
 
 ui.page_header("Design & analysis", "Choose the experimental design, map the columns and run the analysis.")
 
@@ -41,8 +42,12 @@ design = st.radio("Experimental design", list(svc.DESIGNS), horizontal=True,
 if design != st.session_state.design:
     st.session_state.design = design
     st.rerun()
-st.caption(svc.DESIGNS[design].description)
-ui.formula(METHODS[design]["model"])
+pic, about = st.columns([1, 4], gap="medium", vertical_alignment="center")
+with pic:
+    ui.plan(design, text=False)
+with about:
+    st.markdown(svc.DESIGNS[design].description)
+    ui.formula(METHODS[design]["model"])
 st.write("")
 
 left, right = st.columns([1, 1], gap="large")
@@ -237,7 +242,21 @@ if state.result_is_current():
     res = st.session_state.result
     n_warn = sum(f.severity.value != "info" for f in res.all_flags())
     st.success(f"Analysis complete: {len(res.traits)} trait(s)"
-               + (f", {n_warn} warning(s) to review." if n_warn else ", no warnings."), icon="✅")
+               + (f", {n_warn} warning(s) to review." if n_warn else ", no warnings."), icon=":material/check_circle:")
     st.page_link("views/results.py", label="View results", icon=":material/arrow_forward:")
 elif st.session_state.result is not None:
     st.warning("Settings or data changed since the last run. Re-run to update the results.")
+
+# ---- the trial as a map of plots
+if len(d) <= plots.MAP_MAX_PLOTS:
+    st.divider()
+    head, pick = st.columns([3, 1], vertical_alignment="bottom")
+    head.subheader("Trial map")
+    shown = pick.selectbox("Colour plots by", traits, key="map_trait")
+    st.plotly_chart(plots.trial_map_figure(
+        d, entity, shown, block=new.get("block"), replication=new.get("replication") if design == "alpha" else None,
+        checks=svc.check_mask(d, spec) if design == "augmented" else None), width="stretch",
+        config={"displaylogo": False})
+    st.caption("One square is one plot. Darker is a higher value; an outlined empty square has no value. Plots follow "
+               "the order of your file, which may differ from their position in the field."
+               + (" Checks have a marigold border." if design == "augmented" else ""))

@@ -44,7 +44,12 @@ else:
 
 raw = st.session_state.raw
 if raw is None:
-    st.info("No data loaded yet.", icon=":material/upload_file:")
+    st.subheader("New here? Open a simulated trial")
+    for col, k in zip(st.columns(4, gap="large"), ("rcbd", "crd", "augmented", "alpha")):
+        with col:
+            ui.plan(k)
+            st.button("Open this example", key=f"plan_{k}", on_click=state.load_example, args=(k,))
+    ui.plan_key()
     st.stop()
 
 if st.session_state.is_example:

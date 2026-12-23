@@ -15,7 +15,7 @@ a CSV of the numbers it shows.
 
 ## The app
 
-<img src="app_results.png" width="49%" alt="Results page"> <img src="app_figures.png" width="49%" alt="Figures page">
+<img src="app_design.png" width="32%" alt="Design page with the trial map"> <img src="app_results.png" width="32%" alt="Results page"> <img src="app_figures.png" width="32%" alt="Figures page">
 
 ## Correlation figures
 

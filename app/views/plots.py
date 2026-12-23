@@ -13,7 +13,7 @@ if res is None:
     st.page_link("views/design.py", label="Go to Design & analysis", icon=":material/arrow_back:")
     st.stop()
 if not state.result_is_current():
-    st.warning("Figures show an earlier run; data or settings have changed since.", icon="⚠️")
+    st.warning("Figures show an earlier run; data or settings have changed since.", icon=":material/warning:")
 if st.session_state.is_example:
     ui.simulated_banner()
 

@@ -13,7 +13,7 @@ if res is None:
     st.stop()
 if not state.result_is_current():
     st.warning("These results are from an earlier run: the data or settings have changed since. "
-               "Re-run on the Design & analysis page.", icon="⚠️")
+               "Re-run on the Design & analysis page.", icon=":material/warning:")
 if st.session_state.is_example:
     ui.simulated_banner()
 

@@ -18,7 +18,7 @@ if res is None:
 current = state.result_is_current()
 if not current:
     st.error("The data or settings changed after the last run. Re-run the analysis before exporting, "
-             "so the report matches what you see.", icon="⛔")
+             "so the report matches what you see.", icon=":material/block:")
     st.stop()
 if st.session_state.is_example:
     ui.simulated_banner()

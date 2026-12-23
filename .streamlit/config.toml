@@ -1,15 +1,50 @@
 [theme]
 base = "light"
-primaryColor = "#1b64be"
+primaryColor = "#1f7a4d"
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f6f9"
-textColor = "#1f2a37"
-font = "sans-serif"
-baseRadius = "small"
-borderColor = "#dde3ea"
+secondaryBackgroundColor = "#eef4f0"
+textColor = "#1c2b24"
+linkColor = "#1f7a4d"
+borderColor = "#d3dfd8"
 showWidgetBorder = true
+baseRadius = "4px"
+font = "Commissioner, 'Segoe UI', sans-serif"
+headingFont = "'Zilla Slab', Georgia, serif"
+dataframeHeaderBackgroundColor = "#eef4f0"
+
+[theme.sidebar]
+backgroundColor = "#14382b"
+secondaryBackgroundColor = "#21503f"
+textColor = "#eaf3ee"
+primaryColor = "#f0a92b"
+borderColor = "#3a6a57"
+
+# Fonts are bundled (app/static, SIL Open Font License), so the Windows app needs no internet.
+[[theme.fontFaces]]
+family = "Zilla Slab"
+url = "app/static/zilla-slab-latin-600-normal.woff2"
+weight = 600
+
+[[theme.fontFaces]]
+family = "Commissioner"
+url = "app/static/commissioner-latin-wght-normal.woff2"
+weight = "100 900"
+unicodeRange = "U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215"
+
+[[theme.fontFaces]]
+family = "Commissioner"
+url = "app/static/commissioner-latin-ext-wght-normal.woff2"
+weight = "100 900"
+unicodeRange = "U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF"
+
+[[theme.fontFaces]]
+family = "Commissioner"
+url = "app/static/commissioner-greek-wght-normal.woff2"
+weight = "100 900"
+unicodeRange = "U+0370-03FF"
 
 [server]
+enableStaticServing = true
 maxUploadSize = 50
 
 [browser]
