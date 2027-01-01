@@ -171,6 +171,11 @@ python tests/golden/make_data.py
 Rscript tests/r_reference/reference.R
 ```
 
+## Authorship and use of AI
+
+BreederLab was planned, directed and validated by Adarsh Wanwe. Claude (Anthropic) was used as an
+assistive tool to write the program code. The author takes full responsibility for the software.
+
 ## License and citation
 
 BreederLab is released under the [MIT License](LICENSE) (bundled Liberation Sans
